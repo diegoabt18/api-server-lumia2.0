@@ -83,7 +83,7 @@ revocar un dispositivo corta su sesión; el historial sobrevive a reiniciar el S
 
 ## Fase 2 — Voz local en Android (≈ 12–18 días, la más incierta)
 
-**Estado (2026-11-27): Fase 2.1 implementada sin descargas (máquina de estados, servicio de micrófono solo en conversación, reconocedor y voz del propio Android sin conexión, interrupción por voz con medición), sin desplegar ni medir en el OPPO. Pendiente la 2.2 (palabra «Lumi», sesiones de voz en el Server).** Detalle en [CHANGELOG.md](CHANGELOG.md).
+**Estado (2026-11-28): Fase 2.1 implementada sin descargas (máquina de estados, servicio de micrófono solo en conversación, reconocedor y voz del propio Android sin conexión, interrupción por voz con medición). Fase 2.2 implementada: palabra «Hi Lumi» opcional con sherpa-onnx en el teléfono (opción A). Sin desplegar ni medir en el OPPO. Pendiente: sesiones de voz en el Server (punto 5), propuesto como 2.3.** Detalle en [CHANGELOG.md](CHANGELOG.md).
 
 1. **Prototipo de evaluación (decisión)**: medir en el móvil real
    - wake word «Lumi»: sherpa-onnx KWS (keywords en español) frente a un modelo propio;
@@ -109,7 +109,7 @@ cierre forzado no queda captura activa. Ningún audio sale del teléfono.
 
 ## Fase 3 — Notificaciones inteligentes (≈ 5–7 días)
 
-**Estado (2026-11-27): Fase 3.1 implementada (punto único, deduplicación, preferencias, silencio, push sin texto, «marcar como leída»), sin desplegar. Pendiente la 3.2 (posponer, aprobar/rechazar).** Detalle en [CHANGELOG.md](CHANGELOG.md).
+**Estado (2026-11-28): Fase 3 implementada, sin desplegar. 3.1: punto único, deduplicación, preferencias, silencio, push sin texto, «marcar como leída». 3.2: «posponer» (el Server reenvía el mismo aviso) y «Revisar» para aprobar o rechazar en la app.** Detalle en [CHANGELOG.md](CHANGELOG.md).
 
 Bus de eventos interno (`lumi-events`) → reglas de importancia → deduplicación (clave + ventana) →
 notificación interna existente + FCM por dispositivo del usuario. Preferencias por tipo y horario de

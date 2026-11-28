@@ -49,6 +49,7 @@ import {
 } from './modules/notifications/services/push.service.js'
 import { MemoryEventDedup, RedisEventDedup, type EventDedup } from './modules/lumi/events/event-dedup.js'
 import { LumiNotifier } from './modules/lumi/events/lumi-notifier.js'
+import { NoticeSnoozer } from './modules/lumi/events/notice-snooze.js'
 import {
   MongoNotificationPreferences,
   type NotificationPreferencesStore,
@@ -200,6 +201,8 @@ export interface AppContext {
   initiatives: InitiativeScheduler
   /** Caídas de Redis, la IA Assistant y Ollama (Lumi 2.0, Fase 4.2). Se arranca desde server.ts. */
   lumiHealth: LumiHealthMonitor
+  /** Reenvío de avisos pospuestos desde el teléfono (Fase 3.2). */
+  lumiNoticeSnooze: NoticeSnoozer
   /** Caducidad periódica de permisos temporales y delegaciones (fuera de la ruta de lectura). */
   securityMaintenance: SecurityMaintenance
   /** Registro de actividad administrativa (solo inserción, HMAC encadenado). */
@@ -700,6 +703,14 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
     timezone: DEFAULT_AUTOMATION_TIMEZONE,
     logger,
   })
+  // «Posponer» desde el teléfono (Fase 3.2): el mismo aviso se vuelve a enviar a su hora.
+  const lumiNoticeSnooze = new NoticeSnoozer({
+    store: notifications,
+    push,
+    preferences: notificationPreferences,
+    timezone: DEFAULT_AUTOMATION_TIMEZONE,
+    logger,
+  })
   const automationWorker = new AutomationWorker(
     lumiAutomationRepo,
     automationSink,
@@ -957,6 +968,7 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
     automation,
     initiatives,
     lumiHealth,
+    lumiNoticeSnooze,
     activityAudit,
     securityMaintenance: new SecurityMaintenance(
       () => authorization.expireOverdueGrants(),
@@ -1094,6 +1106,7 @@ export async function shutdownAppContext(ctx: AppContext): Promise<void> {
   ctx.automation.stop()
   ctx.initiatives.stop()
   ctx.lumiHealth.stop()
+  ctx.lumiNoticeSnooze.stop()
   ctx.securityMaintenance.stop()
   ctx.services.desktopAgent?.shutdown()
   await ctx.services.notificationHub.close()

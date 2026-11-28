@@ -1,5 +1,61 @@
 # Lumi 2.0 — Despliegue a producción
 
+## Fase 2.2 («Hi Lumi»)
+
+Solo cambia **LumiChat**; el Server no cambia. Se puede instalar junto con la 3.2 (primero el
+Server de la 3.2, después este APK).
+
+1. En el PC: `powershell -ExecutionPolicy Bypass -File scripts/fetch-sherpa-onnx.ps1` (en `lumichat`),
+   después Android Studio → Build → Generate App Bundles or APKs → Generate APKs.
+2. Instalar `app/build/outputs/apk/debug/app-debug.apk` en el OPPO (versión 2.1.0).
+3. En el OPPO: inicio automático permitido, batería sin restricciones, app bloqueada en recientes.
+
+### Pruebas de aceptación
+
+1. Ajustes → Hi Lumi → activar: pide el micrófono (la primera vez), aparece la notificación «Lumi
+   espera "Hi Lumi"» y el indicador verde del micrófono; en el chat, «Di "Hi Lumi" para hablar».
+2. Decir «Hi Lumi» a 1–2 m: suena el tono y se abre la conversación; decir «¿cuántos pedidos hay
+   hoy?» → responde en voz alta; al terminar vuelve a «Esperando "Hi Lumi"».
+3. Lo mismo con la pantalla apagada y la app en segundo plano.
+4. Tasa de detección: 20 intentos en tonos y distancias distintas; anotar aciertos por sensibilidad.
+5. Falsas activaciones: dejarlo 1 hora con conversación o TV cerca; anotar el contador de Ajustes.
+6. «Detener» en la notificación → desaparecen la notificación y el indicador del micrófono. Apagar la
+   opción en Ajustes → igual. Quitar la app de recientes → igual.
+7. Batería: anotar el porcentaje antes y después de 1 hora con «Hi Lumi» activado.
+
+---
+
+## Fase 3.2 (posponer, aprobar y rechazar desde el teléfono)
+
+Cambian el **Server** y **LumiChat**; sin migración ni variables nuevas (el índice
+`notifications_snoozed_until` se crea al arrancar). Primero el Server, después el APK: el APK nuevo
+con el Server antiguo muestra «Posponer», pero el Server responde 404 y la notificación se queda.
+
+1. Commit y push de `server`, `git pull` y reconstrucción en el M720q.
+2. Comprobar:
+   ```bash
+   docker logs --tail 300 server-api 2>&1 | grep -i "notifications indexes skipped\|Lumi snoozed notices"   # sin «skipped»
+   ```
+3. Generar el APK en Android Studio (Build → Generate App Bundles or APKs → Generate APKs) e
+   instalarlo en el OPPO.
+
+### Pruebas de aceptación
+
+1. Crear un recordatorio para dentro de 2 minutos → llega la notificación con «Posponer 1 h» y
+   «Marcar como leída».
+2. «Posponer 1 h» → desaparece y sale «Te lo recuerdo en una hora». En Lumia Admin el aviso sigue sin
+   leer. A la hora vuelve a llegar el mismo aviso.
+3. Posponer otro y marcarlo como leído en Lumia Admin antes de la hora → no vuelve a llegar.
+4. Con horario de silencio activo, un aviso pospuesto que vence dentro del silencio llega al terminar
+   (≤ 15 min después).
+5. Una automatización que Lumi propone (Fase 4.3) → la notificación trae «Revisar». Pulsarlo abre la
+   app con el resumen; «Rechazar» → «Rechazada», la notificación desaparece y en Lumia Admin →
+   Aprobaciones figura resuelta. Volver a abrir la misma notificación (si quedó otra) → «ya no está
+   pendiente».
+6. Recibir el push con la app cerrada no aprueba nada (Aprobaciones sigue «Esperando»).
+
+---
+
 ## Fase 6.2 (centro de actividad)
 
 Cambian el **Server** y **Lumia Admin**; sin migración ni variables nuevas. Desplegar primero el

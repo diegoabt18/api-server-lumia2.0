@@ -141,6 +141,9 @@ No usa variables de entorno.
 - `app/google-services.json`: del mismo proyecto de Firebase que `FCM_PROJECT_ID` del Server; si no,
   no llegan avisos. Ver `FIREBASE_SETUP.md`.
 - Desde la Fase 1.2 ya no lleva clave de dispositivo: registra el teléfono con la sesión del usuario.
+- «Hi Lumi» (Fase 2.2): antes de compilar, `scripts/fetch-sherpa-onnx.ps1` descarga el motor (52 MB,
+  no versionado, huella comprobada). Para compilar desde la terminal: Gradle 8.9 con JDK 17 o 21 (el JDK 25
+  de Android Studio no sirve). Ver `lumichat/WAKE_WORD.md`.
 
 ## Comprobación tras levantar
 

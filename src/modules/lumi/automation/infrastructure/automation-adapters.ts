@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb'
 import type { RedisClient } from '../../../../database/connections/redis.manager.js'
-import type { NotificationRepository } from '../../../notifications/infrastructure/notification.repository.js'
+import { LUMI_NOTIFICATION_TYPE, type NotificationRepository } from '../../../notifications/infrastructure/notification.repository.js'
 import type { AutomationLock } from '../domain/automation.store.js'
 import type { NotificationSink } from '../services/automation-worker.js'
 import type { NotificationStreamHub } from '../../../notifications/services/notification-stream.hub.js'
@@ -64,7 +64,7 @@ export class RepositoryNotificationSink implements NotificationSink, Notificatio
       const id = await this.notifications.insertOne({
         _id: new ObjectId(),
         userId: input.userId,
-        type: 'lumi_automation',
+        type: LUMI_NOTIFICATION_TYPE,
         title: input.title,
         message: input.message,
         read: false,
@@ -75,7 +75,7 @@ export class RepositoryNotificationSink implements NotificationSink, Notificatio
       })
       this.hub?.publish(input.userId, {
         id,
-        type: 'lumi_automation',
+        type: LUMI_NOTIFICATION_TYPE,
         title: input.title,
         message: input.message,
         read: false,

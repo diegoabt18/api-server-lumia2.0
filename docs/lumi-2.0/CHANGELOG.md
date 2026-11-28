@@ -1,5 +1,97 @@
 # Lumi 2.0 — Registro de cambios
 
+## Fase 2.2 — Palabra de activación «Hi Lumi» en LumiChat (2026-11-28)
+
+Sin commits ni despliegue (pendiente de revisión). Solo cambia **LumiChat**; el Server no cambia.
+Decisión del usuario: opción A (sherpa-onnx, detección de palabras clave) con la frase «Hi Lumi».
+
+### Descargas (autorizadas por el usuario)
+
+| Archivo | Origen | Tamaño | Huella SHA-256 |
+|---|---|---|---|
+| `sherpa-onnx-2.0.3.aar` | release oficial `k2-fsa/sherpa-onnx` v2.0.3 | 52,4 MB | `4c766e2e…a2ec50` (fijada en `scripts/fetch-sherpa-onnx.ps1`) |
+| `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01-mobile.tar.bz2` | release oficial `k2-fsa/sherpa-onnx` `kws-models` | 15,7 MB | `2e6ac257…88864d`, coincide con su `checksum.txt` |
+
+Ambos Apache-2.0, sin cuenta ni servicio externo. Detalle en `lumichat/WAKE_WORD.md`.
+
+### Cambios
+
+| Archivos | Qué hace |
+|---|---|
+| `lumichat/…/voice/WakeWordDetector.kt` | Escucha «Hi Lumi» en el teléfono (sherpa-onnx, modelo `zipformer-gigaspeech-3.3M` en inglés; frase en símbolos `▁HI ▁ LU M I`). Lee el micrófono a 16 kHz en un hilo propio; al detectar la frase suelta el micrófono antes de avisar. Sensibilidad Baja / Normal / Alta (umbral y refuerzo de la frase). No transcribe ni guarda audio |
+| `lumichat/…/voice/VoiceEngine.kt`, `VoiceService.kt`, `VoiceState.kt` | Modo «Hi Lumi» opcional en el mismo servicio de micrófono de la 2.1 (primer plano, notificación fija y «Detener»): espera la frase; al oírla suena un tono y se abre la conversación; al terminar vuelve a esperar. El micrófono nunca lo usan los dos a la vez. «Detener», apagar la opción, cerrar sesión o quitar la app de recientes cierran todo. Cuenta activaciones (para medir falsas activaciones por hora) |
+| `lumichat/…/ui/SettingsScreen.kt`, `ChatScreen.kt`, `MainActivity.kt`, `data/SettingsRepository.kt`, `res/values/strings.xml` | Ajustes → **Hi Lumi**: interruptor (apagado por defecto, pide el permiso del micrófono), sensibilidad, estado, activaciones y última. En el chat, «Di "Hi Lumi" para hablar» mientras espera. Se reanuda al abrir la app si quedó activado |
+| `lumichat/app/build.gradle.kts`, `.gitignore`, `scripts/fetch-sherpa-onnx.ps1`, `app/src/main/assets/kws/`, `WAKE_WORD.md`, `README.md` | Motor como dependencia local (no versionado; el script lo descarga y comprueba la huella); modelo en `assets/kws` (5,2 MB); solo `arm64-v8a`; versión 2.1.0 (código 3). README al día (ya no hay clave de dispositivo) |
+
+**APK:** de 19 MB a 56 MB (librerías nativas de sherpa-onnx 33 MB sin comprimir, como recomienda
+Android para cargarlas directamente; modelo 4,3 MB).
+
+**Plan de la Fase 2:** la aceptación «en reposo no hay micrófono abierto» se mantiene con la opción
+apagada (por defecto). Con «Hi Lumi» activado el micrófono queda abierto a propósito, con notificación
+fija e indicador de Android, y solo para la frase.
+
+### Pruebas
+
+| Tipo | Resultado |
+|---|---|
+| Símbolos de la frase | El método (Viterbi sobre `bpe.model`) reproduce exactamente los 9 ejemplos del modelo; «HI LUMI» → `▁HI ▁ LU M I` |
+| LumiChat | `gradle :app:assembleDebug` (Gradle 8.9, JDK 21): **compila sin errores ni avisos**; APK de debug generado |
+| `scripts/fetch-sherpa-onnx.ps1` | Ejecutado: reconoce el archivo presente y verificado |
+| Teléfono (OPPO) | **No ejecutado**: detección, falsas activaciones por hora, batería y comportamiento con la pantalla apagada se miden en las pruebas de aceptación |
+
+### Pendiente
+
+- Sesiones de voz en el Server (punto 5 del plan de la Fase 2): hoy la voz viaja como mensajes del
+  chat y la presencia ya muestra la actividad; se propone como 2.3 si aporta.
+- Medir en el OPPO y ajustar la sensibilidad por defecto.
+- Tras reiniciar el teléfono hay que abrir LumiChat una vez (Android no deja abrir el micrófono en
+  segundo plano).
+
+### Cómo revertir
+
+Instalar el APK anterior (o apagar «Hi Lumi» en Ajustes, que cierra el micrófono).
+
+## Fase 3.2 — Posponer, aprobar y rechazar desde la notificación del teléfono (2026-11-28)
+
+Sin commits ni despliegue (pendiente de revisión). Cambian el **Server** y **LumiChat**. Cierra la
+Fase 3.
+
+### Cambios
+
+| Archivos | Qué hace |
+|---|---|
+| `server/src/modules/lumi/events/notice-snooze.ts` | **Posponer**: no crea un aviso nuevo; guarda en el mismo aviso `snoozedUntil` y, a esa hora, vuelve a enviar el push con el mismo id (conserva sus datos, p. ej. la aprobación). Solo avisos de Lumi propios y sin leer; de 5 min a 24 h. Al vencer: si ya se leyó (en Lumia Admin u otro teléfono) no se envía; si su categoría está apagada, tampoco; si cae en el horario de silencio, espera y se envía al terminar (se vuelve a mirar cada 15 min). Barrido cada 30 s, con reclamación atómica por aviso (dos instancias no lo envían dos veces) |
+| `server/src/modules/notifications/infrastructure/notification.repository.ts`, `…/automation-adapters.ts` | Campo `snoozedUntil` con índice parcial `notifications_snoozed_until` (se crea al arrancar); `snooze`, `claimDue`, `reschedule`. Constante `LUMI_NOTIFICATION_TYPE` |
+| `server/src/routes/lumi-notifications.routes.ts`, `app.context.ts`, `server.ts` | `POST /api/lumi/notifications/:id/snooze` `{ minutes }` (30 por minuto; `admin.access` + `lumi.use`; 404 si no es suyo o no es de Lumi, 409 `NOTICE_ALREADY_READ`). El barrido arranca con el Server |
+| `lumichat/…/fcm/LumiNoticeNotifier.kt`, `NoticeActionReceiver.kt` | Botones de la notificación: **Posponer 1 h**, **Marcar como leída** y, si el aviso acompaña una aprobación, **Revisar**. Posponer y marcar los valida el Server con la sesión; si fallan, la notificación se queda |
+| `lumichat/…/ui/ApprovalDialog.kt`, `MainActivity.kt`, `data/api/LumiApi.kt`, `res/values/strings.xml` | **Aprobar / rechazar**: «Revisar» abre la app con la aprobación tal como la guardó el Server (tipo, resumen, caducidad). Solo al pulsar «Aprobar» o «Rechazar» se resuelve, con la API de aprobaciones de la 4.1 y el mismo `paramsHash` mostrado (un solo uso; si cambió, el Server la rechaza). Resuelta, se quita la notificación y el aviso se marca como leído. Si ya no está pendiente, lo dice. Nada se ejecuta por recibir el push ni desde la propia notificación |
+
+Sin dependencias ni variables nuevas. Lumia Admin no cambia (los avisos pospuestos siguen sin leer
+en su centro de avisos hasta que se leen).
+
+### Pruebas
+
+| Tipo | Resultado |
+|---|---|
+| Server, nuevas (`tests/unit/lumi-notice-snooze.test.ts`) | **6 pasan**: reenvío al vencer una sola vez con su categoría; solo avisos propios de Lumi sin leer; leído mientras estaba pospuesto → no se envía; categoría apagada → no se envía; horario de silencio → espera y se envía al terminar; un fallo del push no detiene el resto; ruta con Fastify real (401/403, validación estricta, 404 ajeno, 409 leído, hora devuelta) |
+| Server, integración (`tests/integration/lumi-notice-snooze.integration.test.ts`) | **No ejecutada**: necesita `MONGO_TEST_URI` local (reclamación atómica con dos barridos a la vez, reprogramar) |
+| Server, suite completa | 947 pasan, 1 falla: la prueba de tiempo conocida de `lumi-tools` (pasa sola: 47/47) |
+| Server, tipos / lint | `npx tsc --noEmit` y `npx eslint` sobre los archivos tocados: sin errores |
+| LumiChat | `gradle :app:assembleDebug` (Gradle 8.9, JDK 21): **compila sin errores ni avisos**; APK de debug generado |
+| Teléfono (OPPO), push real | **No ejecutados**: se comprueban en las pruebas de aceptación |
+
+### Pendiente
+
+- Solo los avisos con aprobación llevan «Revisar»: hoy, las automatizaciones que Lumi propone (4.3).
+  Las demás aprobaciones nacen en una conversación o en Lumia Admin, donde ya se resuelven.
+- Posponer tiene un único plazo en la notificación (1 h); el Server acepta de 5 min a 24 h.
+- Pendiente de fases anteriores: 2.2 (palabra «Lumi»; necesita descargar un modelo, con permiso).
+
+### Cómo revertir
+
+Volver al commit anterior de `server` e instalar el APK anterior de LumiChat. El campo `snoozedUntil`
+puede quedarse (se ignora) y el índice puede borrarse.
+
 ## Fase 6.2 — Centro de actividad en Lumia Admin (2026-11-28)
 
 Sin commits ni despliegue (pendiente de revisión). Cambian el **Server** y **Lumia Admin**. Con esta

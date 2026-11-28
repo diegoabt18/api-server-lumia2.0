@@ -1,6 +1,10 @@
 import { ObjectId, type Db } from 'mongodb'
 import { BaseRepository, getCollection } from '../../../database/repositories/base.repository.js'
 import { buildPaginationMeta } from '../../../common/utils/pagination.js'
+import type { NoticeSnoozeStore, SnoozedNotice, SnoozeResult } from '../../lumi/events/notice-snooze.js'
+
+/** Tipo de los avisos de Lumi (rutinas, recordatorios, iniciativas, objetivos). */
+export const LUMI_NOTIFICATION_TYPE = 'lumi_automation'
 
 export interface NotificationEntity {
   _id?: string
@@ -16,6 +20,8 @@ export interface NotificationEntity {
   dedupKey?: string
   createdAt: Date
   data?: Record<string, string>
+  /** Pospuesto desde el teléfono (Lumi 2.0, Fase 3.2): se vuelve a enviar a esta hora. */
+  snoozedUntil?: Date
 }
 
 interface NotificationDocument extends Omit<NotificationEntity, '_id'> {
@@ -40,7 +46,7 @@ function toDto(doc: NotificationEntity) {
   }
 }
 
-export class NotificationRepository extends BaseRepository<NotificationDocument> {
+export class NotificationRepository extends BaseRepository<NotificationDocument> implements NoticeSnoozeStore {
   constructor(db: Db) {
     super(getCollection(db, 'notifications'))
   }
@@ -54,6 +60,11 @@ export class NotificationRepository extends BaseRepository<NotificationDocument>
         name: 'notifications_user_dedupkey_unique',
         unique: true,
         partialFilterExpression: { dedupKey: { $exists: true } },
+      },
+      {
+        key: { snoozedUntil: 1 },
+        name: 'notifications_snoozed_until',
+        partialFilterExpression: { snoozedUntil: { $exists: true } },
       },
     ])
   }
@@ -116,6 +127,34 @@ export class NotificationRepository extends BaseRepository<NotificationDocument>
       { $set: { reviewed: true, reviewedAt: new Date(), read: true } },
     )
     return res.modifiedCount
+  }
+
+  async snooze(userId: string, id: string, until: Date): Promise<SnoozeResult> {
+    if (!ObjectId.isValid(id)) return 'not_found'
+    const filter = { userId, _id: new ObjectId(id), type: LUMI_NOTIFICATION_TYPE }
+    const res = await this.collection.updateOne({ ...filter, read: false } as never, { $set: { snoozedUntil: until } })
+    if (res.matchedCount === 1) return 'snoozed'
+    return (await this.collection.countDocuments(filter as never, { limit: 1 })) ? 'already_read' : 'not_found'
+  }
+
+  async claimDue(now: Date, limit: number): Promise<SnoozedNotice[]> {
+    const claimed: SnoozedNotice[] = []
+    for (let i = 0; i < limit; i += 1) {
+      // Quitar la marca al tomarlo hace la reclamación atómica entre instancias.
+      const doc = (await this.collection.findOneAndUpdate(
+        { snoozedUntil: { $lte: now } } as never,
+        { $unset: { snoozedUntil: '' } },
+        { sort: { snoozedUntil: 1 }, returnDocument: 'before' },
+      )) as NotificationDocument | null
+      if (!doc) break
+      claimed.push({ id: doc._id.toString(), userId: doc.userId, read: doc.read, data: doc.data ?? {} })
+    }
+    return claimed
+  }
+
+  async reschedule(id: string, until: Date): Promise<void> {
+    if (!ObjectId.isValid(id)) return
+    await this.collection.updateOne({ _id: new ObjectId(id), read: false } as never, { $set: { snoozedUntil: until } })
   }
 
   async deleteOne(userId: string, id: string): Promise<boolean> {

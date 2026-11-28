@@ -20,6 +20,7 @@ async function main() {
   await app.listen({ host: env.HOST, port: env.PORT })
   app.ctx.securityMaintenance.start()
   app.ctx.lumiHealth.start()
+  app.ctx.lumiNoticeSnooze.start()
   if (env.LUMI_AUTOMATION_ENABLED) {
     app.ctx.automation.start()
     app.ctx.initiatives.start()
