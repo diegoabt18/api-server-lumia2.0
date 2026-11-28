@@ -124,7 +124,11 @@ export async function registerDesktopAgentDeviceRoutes(
   })
 
   await api.register(async (scope) => {
-    await scope.register(websocket, { options: { maxPayload: MAX_MESSAGE_BYTES } })
+    // Una sola instancia del plugin por servidor: si el ámbito padre ya lo registró (routes/index.ts,
+    // compartido con la sesión de Lumi), no se repite; registrarlo dos veces duplica cada upgrade.
+    if (!scope.hasDecorator('websocketServer')) {
+      await scope.register(websocket, { options: { maxPayload: MAX_MESSAGE_BYTES } })
+    }
     scope.get(
       '/desktop-agent/ws',
       { websocket: true, config: { rateLimit: { max: 30, timeWindow: 60_000 } } },

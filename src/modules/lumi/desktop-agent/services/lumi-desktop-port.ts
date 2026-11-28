@@ -86,9 +86,11 @@ export function createLumiDesktopPort(deps: {
       return { id: saved.id, expiresAt: saved.expiresAt }
     },
 
-    async takePending(userId, id) {
-      const action = await deps.pending.take(userId, 'desktop_action', now(), id)
-      return action?.payload ?? null
+    async takePending(userId, id, options) {
+      const action = await deps.pending.take(userId, 'desktop_action', now(), id, options)
+      return action ? { id: action.id, payload: action.payload } : null
     },
+
+    settlePending: (id, outcome) => deps.pending.settle(id, outcome),
   }
 }

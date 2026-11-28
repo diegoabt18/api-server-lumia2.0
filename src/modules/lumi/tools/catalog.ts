@@ -150,6 +150,7 @@ export function explainWith(tool: Pick<LumiTool<never>, 'external'>, normalized:
 const ordersLookup: LumiTool<{ term: string }> = {
   name: 'orders.lookup',
   capabilityKey: 'tool-orders-lookup',
+  policy: 'A',
   enabledByDefault: true,
   label: 'Buscando el pedido',
   capability: 'Ver el estado de un pedido por su referencia',
@@ -210,6 +211,7 @@ const ordersLookup: LumiTool<{ term: string }> = {
 const ordersCount: LumiTool<{ statuses: string[] | null; range: TimeRange | null }> = {
   name: 'orders.count',
   capabilityKey: 'tool-orders-count',
+  policy: 'A',
   enabledByDefault: true,
   label: 'Contando pedidos',
   capability: 'Contar pedidos por estado (pendientes, por despachar, enviados…) y por periodo',
@@ -262,6 +264,7 @@ const ordersCount: LumiTool<{ statuses: string[] | null; range: TimeRange | null
 const ordersRecent: LumiTool<{ limit: number; customerFilter: boolean }> = {
   name: 'orders.recent',
   capabilityKey: 'tool-orders-recent',
+  policy: 'A',
   enabledByDefault: true,
   label: 'Consultando los últimos pedidos',
   capability: 'Listar los últimos pedidos (sin datos de clientes)',
@@ -300,6 +303,7 @@ const ordersRecent: LumiTool<{ limit: number; customerFilter: boolean }> = {
 const salesSummary: LumiTool<{ range: TimeRange; top: boolean }> = {
   name: 'sales.summary',
   capabilityKey: 'tool-sales-summary',
+  policy: 'A',
   enabledByDefault: true,
   label: 'Calculando ventas',
   capability: 'Ventas, pedidos vendidos y ticket promedio de un periodo (hoy, ayer, esta semana, este mes, últimos N días)',
@@ -353,6 +357,7 @@ const salesSummary: LumiTool<{ range: TimeRange; top: boolean }> = {
 const productsSearch: LumiTool<{ term: string }> = {
   name: 'products.search',
   capabilityKey: 'tool-products-search',
+  policy: 'A',
   enabledByDefault: true,
   label: 'Buscando productos',
   capability: 'Buscar un producto y ver su precio (y su stock si puedes ver el inventario)',
@@ -406,6 +411,7 @@ export const LOW_STOCK_THRESHOLD = 3
 const inventoryLow: LumiTool<Record<string, never>> = {
   name: 'inventory.low',
   capabilityKey: 'tool-inventory-low',
+  policy: 'A',
   enabledByDefault: true,
   label: 'Revisando el inventario',
   capability: `Productos sin stock o con stock bajo (${LOW_STOCK_THRESHOLD} unidades o menos)`,
@@ -442,6 +448,7 @@ const PRIORITY_LABEL: Record<number, string> = { 3: 'urgente', 2: 'revisar', 1: 
 const initiativesList: LumiTool<{ urgentOnly: boolean }> = {
   name: 'initiatives.list',
   capabilityKey: 'tool-initiatives-list',
+  policy: 'A',
   enabledByDefault: true,
   label: 'Revisando tus iniciativas',
   capability: 'Ver tus iniciativas abiertas (stock, pedidos atrasados, recordatorios fallidos)',
@@ -477,6 +484,7 @@ const initiativesList: LumiTool<{ urgentOnly: boolean }> = {
 const notificationsUnread: LumiTool<Record<string, never>> = {
   name: 'notifications.unread',
   capabilityKey: 'tool-notifications-unread',
+  policy: 'A',
   enabledByDefault: true,
   label: 'Revisando tus notificaciones',
   capability: 'Contar y listar tus notificaciones sin leer',

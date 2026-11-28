@@ -197,10 +197,16 @@ export interface LumiDesktopPort {
     summary: string,
   ): Promise<{ id: string; expiresAt: Date }>
   /**
-   * Toma (y borra) la acción pendiente vigente, o null. Solo una respuesta puede consumirla. Con
-   * `id`, solo esa acción (botones de la tarjeta de confirmación).
+   * Resuelve la acción pendiente vigente (aprobada o rechazada) y la devuelve, o null. Solo una
+   * respuesta puede resolverla. Con `id`, solo esa acción (botones de la tarjeta, API de aprobaciones).
    */
-  takePending(userId: string, id?: string): Promise<Record<string, string> | null>
+  takePending(
+    userId: string,
+    id?: string,
+    options?: { decision?: 'approved' | 'rejected'; via?: 'chat' | 'button' | 'api' },
+  ): Promise<{ id: string; payload: Record<string, string> } | null>
+  /** Guarda el resultado de una acción aprobada (auditoría de `lumi_approvals`). */
+  settlePending(id: string, outcome: { status: 'done' | 'error'; text: string; executionId?: string }): Promise<void>
 }
 
 /**
@@ -285,6 +291,8 @@ export interface LumiToolContext {
   deps: LumiToolDeps
   /** Registro estructurado de la petición (sin datos privados). */
   log?: { info: (obj: object, msg: string) => void; warn: (obj: object, msg: string) => void }
+  /** Se avisa con el id de cada ejecución enviada a un equipo (enlaza la aprobación con su ejecución). */
+  onExecution?: (executionId: string) => void
 }
 
 /** Entidad que una respuesta deja "abierta" para el turno siguiente ("¿y sus pagos?"). */
@@ -446,6 +454,24 @@ export interface LumiTool<I> {
    *  - `effect: 'control'` cambia algo fuera del Server (lo que suena): las pruebas no la ejecutan.
    */
   external?: { effect: 'read' | 'control' }
+  /**
+   * Política de la operación (Lumi 2.0, Fase 4.2). La declara la herramienta, nunca el modelo:
+   *  - `A` consulta: solo lee.
+   *  - `B` rutina con política aprobada: actúa sin preguntar dentro de un alcance cerrado y ya
+   *    aceptado (p. ej. pausar la música en la pestaña de Lumia, nunca en otras páginas).
+   *  - `C` sensible: pide aprobación explícita (`lumi_approvals`, un solo uso) salvo que el usuario
+   *    haya guardado «no volver a preguntar» para ese tipo y destino.
+   */
+  policy: LumiToolPolicy
+}
+
+export type LumiToolPolicy = 'A' | 'B' | 'C'
+
+/** Una consulta (A) no puede cambiar nada; algo que actúa fuera del Server es B o C. */
+export function policyViolation(tool: Pick<LumiTool<unknown>, 'name' | 'policy' | 'external'>): string | null {
+  if (tool.policy === 'A' && tool.external?.effect === 'control') return `${tool.name}: control declarada como consulta (A)`
+  if (tool.policy !== 'A' && tool.external?.effect !== 'control') return `${tool.name}: ${tool.policy} sin efecto de control`
+  return null
 }
 
 /** Límite de caracteres de una respuesta de herramienta (el historial acepta hasta 8000). */

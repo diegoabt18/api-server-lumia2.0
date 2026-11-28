@@ -10,6 +10,7 @@ import {
 import {
   MemoryPendingActions,
   PENDING_ACTION_TTL_MS,
+  type PendingAction,
   type PendingActionStore,
 } from '../../actions/pending-action.js'
 import { DEFAULT_AUTOMATION_TIMEZONE, localDateKey } from '../domain/schedule.js'
@@ -255,6 +256,29 @@ export class AutomationCommands {
     }
     const action = await this.pending.take(userId, 'delete_routine', now)
     if (!action) return null
+    return this.deleteApproved(userId, action)
+  }
+
+  /**
+   * Resuelve por su id una eliminación pendiente (API de aprobaciones, Lumi 2.0 Fase 4.1). Devuelve
+   * la respuesta, o null si ya no está vigente.
+   */
+  async resolveApproval(userId: string, id: string, decision: 'approved' | 'rejected'): Promise<string | null> {
+    const action = await this.pending.take(userId, 'delete_routine', this.now(), id, { decision, via: 'api' })
+    if (!action) return null
+    return decision === 'approved' ? this.deleteApproved(userId, action) : 'De acuerdo, no eliminé nada.'
+  }
+
+  private async deleteApproved(userId: string, action: PendingAction): Promise<string> {
+    const text = await this.deleteRoutine(userId, action).catch(async (err: unknown) => {
+      await this.pending.settle(action.id, { status: 'error', text: 'La eliminación falló.' }).catch(() => undefined)
+      throw err
+    })
+    await this.pending.settle(action.id, { status: 'done', text })
+    return text
+  }
+
+  private async deleteRoutine(userId: string, action: PendingAction): Promise<string> {
     const taskId = action.payload.taskId
     const task = taskId ? await this.store.findTaskForUser(taskId, userId) : null
     if (!task) return 'Esa rutina ya no existe; no había nada que eliminar.'

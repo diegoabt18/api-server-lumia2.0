@@ -57,6 +57,8 @@ commit inicial.
 
 ## Fase 1 — Comunicación multidispositivo (≈ 8–10 días)
 
+**Estado (2026-11-27): implementada en las Fases 1.1, 1.2 y 1.3, sin desplegar la 1.2 ni la 1.3 y pendiente de las pruebas en el teléfono.** Detalle en [CHANGELOG.md](CHANGELOG.md).
+
 1. **Login de LumiChat con el Server** (mismos endpoints de identidad, 2FA incluido; solo
    administradores). Token de acceso
    en memoria, refresh en `EncryptedSharedPreferences`; `allowBackup=false`; solo HTTPS.
@@ -80,6 +82,8 @@ revocar un dispositivo corta su sesión; el historial sobrevive a reiniciar el S
 ---
 
 ## Fase 2 — Voz local en Android (≈ 12–18 días, la más incierta)
+
+**Estado (2026-11-27): Fase 2.1 implementada sin descargas (máquina de estados, servicio de micrófono solo en conversación, reconocedor y voz del propio Android sin conexión, interrupción por voz con medición), sin desplegar ni medir en el OPPO. Pendiente la 2.2 (palabra «Lumi», sesiones de voz en el Server).** Detalle en [CHANGELOG.md](CHANGELOG.md).
 
 1. **Prototipo de evaluación (decisión)**: medir en el móvil real
    - wake word «Lumi»: sherpa-onnx KWS (keywords en español) frente a un modelo propio;
@@ -105,6 +109,8 @@ cierre forzado no queda captura activa. Ningún audio sale del teléfono.
 
 ## Fase 3 — Notificaciones inteligentes (≈ 5–7 días)
 
+**Estado (2026-11-27): Fase 3.1 implementada (punto único, deduplicación, preferencias, silencio, push sin texto, «marcar como leída»), sin desplegar. Pendiente la 3.2 (posponer, aprobar/rechazar).** Detalle en [CHANGELOG.md](CHANGELOG.md).
+
 Bus de eventos interno (`lumi-events`) → reglas de importancia → deduplicación (clave + ventana) →
 notificación interna existente + FCM por dispositivo del usuario. Preferencias por tipo y horario de
 silencio. Acciones rápidas: abrir conversación, ver detalle, posponer, marcar leída, aprobar/rechazar
@@ -116,6 +122,8 @@ ventana generan una sola notificación; payload sin datos personales.
 ---
 
 ## Fase 4 — Autonomía supervisada (≈ 8–10 días)
+
+**Estado (2026-11-28): Fases 4.1 (`lumi-approvals`: hash de parámetros, un solo uso, caducidad, aprobador, vía, resultado e id de ejecución; API y página en Lumia Admin) y 4.2 (caídas de Redis, IA Assistant y Ollama detectadas y comunicadas; política A/B/C declarada por cada herramienta) implementadas, sin desplegar. Fase 4.3 implementada (automatizaciones propuestas por Lumi como aprobaciones `create_automation`; aprobaciones enlazadas con su conversación). Fase 4 completa, sin desplegar.** Detalle en [CHANGELOG.md](CHANGELOG.md).
 
 - **Política de operaciones** en el Server: A (consulta), B (rutina con política aprobada),
   C (sensible: aprobación explícita). La categoría la declara cada herramienta en el catálogo, no Qwen.
@@ -133,6 +141,8 @@ recuperada tras reinicio; caída de Redis y de Ollama detectadas y comunicadas.
 
 ## Fase 5 — Memoria y personalidad (≈ 6–8 días)
 
+**Estado (2026-11-28): Fase 5.1 implementada (`lumi_memory`: tipos, procedencia, versiones, corrección y olvido; órdenes del chat; recuerdos como datos en el contexto; página en Lumia Admin), sin desplegar. Fase 5.2 implementada (resumen incremental con compromisos por reglas), sin desplegar. Fase 5.3 implementada (perfiles inmutables `base`/`lumi-1` en la IA Assistant, `ASSISTANT_PERSONALITY`), sin desplegar. Fase 5 completa a falta de despliegue.** Detalle en [CHANGELOG.md](CHANGELOG.md).
+
 - `lumi_memory` con tipos (preferencia, hecho, compromiso, decisión), procedencia, versión, estado y
   corrección; la IA propone y el Server valida (mismo patrón que `lumi_knowledge`).
 - Compactación de conversaciones: resumen incremental guardado en el Server cuando se supera el
@@ -145,6 +155,12 @@ conserva compromisos pendientes tras compactar; ningún recuerdo sin procedencia
 ---
 
 ## Fase 6 — Objetivos y planificación (≈ 8–12 días)
+
+**Estado (2026-11-28): Fase 6 implementada, sin desplegar. 6.1: `lumi_goals` (objetivos con pasos,
+recordatorios como tareas, plan de la IA con aprobación `goal_plan`, evaluación al vencer y aviso sin
+avances; página Lumi → Objetivos). 6.2: centro de actividad (`GET /api/lumi/activity`, solo lectura;
+página Lumi → Actividad con aprobar/rechazar y pausar/reanudar).** Detalle en
+[CHANGELOG.md](CHANGELOG.md).
 
 Objetivos con tareas derivadas, seguimiento y evaluación, reutilizando tareas, iniciativas y
 aprobaciones. Centro de actividad completo en Lumia Admin (estado, tareas, aprobaciones,
@@ -164,7 +180,7 @@ Rutas reales actuales: `/api/admin/lumi/chat`, `/api/admin/lumi/chat/stream`,
 | GET/POST | `/lumi/conversations`, `/lumi/conversations/:id/messages` | 1 |
 | WS | `/lumi/session` | 1–2 |
 | POST | `/lumi/voice/sessions/:id/end` | 2 |
-| GET | `/lumi/activity` | 4/6 |
+| GET | `/lumi/activity` (implementada en la 6.2) | 4/6 |
 | GET, POST | `/lumi/approvals`, `/lumi/approvals/:id/resolve` | 4 |
 | GET, POST | `/lumi/automations` | 4 |
 

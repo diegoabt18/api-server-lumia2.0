@@ -1,3 +1,5 @@
+import { joinContext } from '../services/context-budget.js'
+import type { ConversationCompactor } from './compaction.js'
 import { randomUUID } from 'node:crypto'
 import { AppError } from '../../../common/errors/app.error.js'
 import type {
@@ -9,6 +11,7 @@ import type {
   LumiTurnOptions,
 } from '../infrastructure/lumi-assistant.client.js'
 import type { LumiReference } from '../references/lumi-references.js'
+import type { LumiPresenceState, LumiSessionEvents } from '../session/session.protocol.js'
 import type { ConversationStore, StoredMessage } from './conversation.store.js'
 
 /** Turnos anteriores que recibe el modelo (los mismos que usaba la IA Assistant). */
@@ -46,7 +49,27 @@ export class LumiConversationService {
     private readonly assistantClient: Assistant | null,
     private readonly now: () => Date = () => new Date(),
     private readonly historyMessages = CONVERSATION_HISTORY_MESSAGES,
+    /** Avisos a los demás dispositivos del usuario (WebSocket de sesión). Sin él, nada. */
+    private readonly events: LumiSessionEvents | null = null,
+    /** Resumen de lo que sale de la ventana de historial (Fase 5.2). Sin él, nada. */
+    private readonly compactor: ConversationCompactor | null = null,
   ) {}
+
+  /** Resumen de la parte anterior de la conversación delante del contexto del turno. */
+  private async withSummary(userId: string, id: string, isNew: boolean, context: string | undefined) {
+    if (isNew || !this.compactor) return context
+    const summary = await this.compactor.contextFor(userId, id).catch(() => '')
+    return joinContext(summary, context)
+  }
+
+  private presence(userId: string, state: LumiPresenceState, conversationId: string): void {
+    this.events?.publish(userId, {
+      type: 'presence',
+      state,
+      conversationId,
+      at: this.now().toISOString(),
+    })
+  }
 
   private get assistant(): Assistant {
     if (!this.assistantClient) throw NOT_CONFIGURED()
@@ -108,6 +131,13 @@ export class LumiConversationService {
       { message, answer, references, ...(clientMessageId ? { clientMessageId } : {}) },
       this.now(),
     )
+    this.events?.publish(userId, {
+      type: 'conversation.updated',
+      conversationId: id,
+      at: this.now().toISOString(),
+    })
+    // Si ya hay bastante fuera de la ventana, se resume en segundo plano.
+    this.compactor?.schedule(userId, id)
   }
 
   /** Turno resuelto sin modelo (herramientas, recordatorios, reglas). */
@@ -143,18 +173,22 @@ export class LumiConversationService {
       }
     }
     const history = await this.history(userId, id, isNew)
+    const turnContext = await this.withSummary(userId, id, isNew, context)
     let result: LumiChatResult
+    this.presence(userId, 'thinking', id)
     try {
-      result = await this.assistant.chat(userId, message, id, context, useWeb, {
+      result = await this.assistant.chat(userId, message, id, turnContext, useWeb, {
         ...turn,
         history,
         persist: false,
       })
     } catch (err) {
+      this.presence(userId, 'error', id)
       if (clientMessageId) await this.store.release(userId, id, clientMessageId)
       throw err
     }
     await this.save(userId, id, message, result.response, result.references, clientMessageId)
+    this.presence(userId, 'idle', id)
     return { ...result, conversationId: id }
   }
 
@@ -182,11 +216,13 @@ export class LumiConversationService {
       return
     }
     const history = await this.history(userId, id, isNew)
+    const turnContext = await this.withSummary(userId, id, isNew, context)
     let saved = false
     let answer = ''
     let references: LumiReference[] = []
+    this.presence(userId, 'thinking', id)
     try {
-      const events = this.assistant.chatStream(userId, message, id, signal, context, useWeb, {
+      const events = this.assistant.chatStream(userId, message, id, signal, turnContext, useWeb, {
         ...turn,
         history,
         persist: false,
@@ -207,6 +243,8 @@ export class LumiConversationService {
         yield event
       }
     } finally {
+      // Sin guardar: el asistente falló o el cliente se fue (en ese caso no es un error de Lumi).
+      this.presence(userId, saved ? 'idle' : signal.aborted ? 'idle' : 'error', id)
       if (!saved && clientMessageId)
         await this.store.release(userId, id, clientMessageId).catch(() => undefined)
     }
@@ -248,5 +286,11 @@ export class LumiConversationService {
 
   async deleteConversation(userId: string, id: string): Promise<void> {
     if (!(await this.store.delete(userId, id))) throw NOT_FOUND()
+    await this.compactor?.forget(userId, id).catch(() => undefined)
+    this.events?.publish(userId, {
+      type: 'conversation.deleted',
+      conversationId: id,
+      at: this.now().toISOString(),
+    })
   }
 }

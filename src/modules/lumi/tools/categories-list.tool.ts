@@ -20,6 +20,7 @@ const LIMIT = 50
 export const categoriesList: LumiTool<Record<string, never>> = {
   name: 'categories.list',
   capabilityKey: 'none-categ-42a0c3',
+  policy: 'A',
   label: 'Consultando categorías',
   capability: 'Lista de las categorías de la tienda con su número de productos',
   example: '¿Qué categorías tengo?',

@@ -20,6 +20,7 @@ const LIMIT = 20
 export const productsUntaxed: LumiTool<Record<string, never>> = {
   name: 'products.untaxed',
   capabilityKey: 'none-confi-impuesto-sin-f4ef0d',
+  policy: 'A',
   label: 'Buscando productos sin IVA',
   capability: 'Productos sin IVA configurado (sin tasa de impuesto definida)',
   example: '¿Qué productos no tienen IVA configurado?',

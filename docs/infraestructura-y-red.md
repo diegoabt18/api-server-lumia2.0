@@ -11,7 +11,7 @@ Verificado el 2026-11-14 (auditoría fase 2). Producción corre en el ThinkCentr
 | Cloudflare | API | `cloudflared` en el host → `http://localhost:3001` | — | `X-Forwarded-For` añadido por Cloudflare (con `TRUST_PROXY=loopback,uniquelocal`) |
 | Navegador (admin) | Lumia Admin BFF | `http://127.0.0.1:3100` (solo loopback) | Cookies propias `lumia_admin_*` (HttpOnly, SameSite=Strict, Path=/api) | — |
 | Lumia Admin BFF | API | Red Docker `server_lumia-network` → `http://server-api:3001` | Cookie `lumia_access` reconstruida por el BFF + `X-Lumia-Client: admin` | `X-Lumia-Client-IP` + secreto (o `X-Forwarded-For` desde la red Docker) |
-| LumiChat (Android) | API | `https://api.lumiadalistore.com` (por defecto; configurable en la app) | `X-Lumi-Device-Key` | Cloudflare |
+| LumiChat (Android) | API | `https://api.lumiadalistore.com` (por defecto; configurable en la app) | Sesión del administrador (cookies, `X-Lumia-Client: lumichat`) + WebSocket `/api/lumi/session` | Cloudflare |
 | API | local-ai-assistant | Red Docker `server_lumia-network`, sin puertos publicados | `X-API-Key` + `X-User-Ref` | — |
 | local-ai-assistant | Ollama | Host (systemd), IP del puente de `server_lumia-network`:11434 | Ninguna (Ollama no autentica) | — |
 | local-ai-assistant | SearXNG | Red `searxng_default` | Ninguna | — |

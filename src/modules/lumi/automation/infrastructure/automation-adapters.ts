@@ -4,6 +4,7 @@ import type { NotificationRepository } from '../../../notifications/infrastructu
 import type { AutomationLock } from '../domain/automation.store.js'
 import type { NotificationSink } from '../services/automation-worker.js'
 import type { NotificationStreamHub } from '../../../notifications/services/notification-stream.hub.js'
+import type { NotificationInput, NotificationStoreSink } from '../../events/lumi-notifier.js'
 
 /**
  * Lock con Redis (SET NX PX). Sin Redis, solo es seguro con una instancia del servidor: se
@@ -40,19 +41,23 @@ export class LocalAutomationLock implements AutomationLock {
   async release(): Promise<void> {}
 }
 
-/** Notificaciones del motor: se guardan en la colección existente, que alimenta el centro global. */
-export class RepositoryNotificationSink implements NotificationSink {
+/**
+ * Notificaciones del motor: se guardan en la colección existente, que alimenta el centro global.
+ * Desde la Fase 3.1 de Lumi 2.0 los avisos pasan antes por `LumiNotifier` (deduplicación y push),
+ * que usa `save` para guardarlos.
+ */
+export class RepositoryNotificationSink implements NotificationSink, NotificationStoreSink {
   constructor(
     private readonly notifications: NotificationRepository,
     private readonly hub?: NotificationStreamHub,
   ) {}
 
-  async notify(input: {
-    userId: string
-    title: string
-    message: string
-    data: Record<string, string>
-  }): Promise<void> {
+  async notify(input: NotificationInput): Promise<void> {
+    await this.save(input)
+  }
+
+  /** Devuelve el id del aviso, o null si esa ocurrencia (dedupKey) ya estaba guardada. */
+  async save(input: NotificationInput): Promise<string | null> {
     const createdAt = new Date()
     const dedupKey = input.data.executionId
     try {
@@ -78,9 +83,10 @@ export class RepositoryNotificationSink implements NotificationSink {
         createdAt: createdAt.toISOString(),
         data: input.data,
       })
+      return String(id)
     } catch (err) {
       // Índice único (userId, dedupKey): la ocurrencia ya fue notificada.
-      if ((err as { code?: unknown }).code === 11000) return
+      if ((err as { code?: unknown }).code === 11000) return null
       throw err
     }
   }

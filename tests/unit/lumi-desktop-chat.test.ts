@@ -272,11 +272,13 @@ function fakePort(state: FakeState) {
       })
       return { id: saved.id, expiresAt: saved.expiresAt }
     },
-    async takePending(userId, id) {
-      return (await pending.take(userId, 'desktop_action', NOW, id))?.payload ?? null
+    async takePending(userId, id, options) {
+      const action = await pending.take(userId, 'desktop_action', NOW, id, options)
+      return action ? { id: action.id, payload: action.payload } : null
     },
+    settlePending: (id, outcome) => pending.settle(id, outcome),
   }
-  return { port, approvals }
+  return { port, approvals, pending }
 }
 
 function deps(desktop?: LumiDesktopPort): LumiToolDeps {

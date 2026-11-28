@@ -16,6 +16,7 @@ const LIMIT = 20
 export const productsUnpriced: LumiTool<Record<string, never>> = {
   name: 'products.unpriced',
   capabilityKey: 'productos-sin-precio',
+  policy: 'A',
   label: 'Buscando productos sin precio',
   capability: 'Productos sin precio (ninguna variante con precio mayor que cero)',
   example: '¿Qué productos no tienen precio?',

@@ -422,6 +422,27 @@ export class LumiAssistantClient {
    * Etapa 2 de Lumi: el modelo propone herramienta, conversación o capacidad que falta. No crea
    * conversación. Tiene su propio tiempo límite: si se agota, el turno sigue como conversación.
    */
+  /**
+   * Estado de la IA Assistant y de sus dependencias (`GET /api/v1/health/dependencies`, solo con la
+   * clave). null si no responde o responde algo inesperado. Lo usa el monitor de salud (Fase 4.2).
+   */
+  async dependencies(timeoutMs = 5_000): Promise<{ ollama: boolean | null } | null> {
+    try {
+      const res = await this.fetchImpl(`${this.options.baseUrl}${API_PREFIX}/health/dependencies`, {
+        method: 'GET',
+        headers: { Accept: 'application/json', 'X-API-Key': this.options.apiKey },
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (!res.ok) return null
+      const body = (await res.json()) as { services?: Array<{ name?: unknown; status?: unknown }> }
+      if (!Array.isArray(body.services)) return null
+      const ollama = body.services.find((s) => s.name === 'ollama')
+      return { ollama: ollama ? ollama.status === 'ok' : null }
+    } catch {
+      return null
+    }
+  }
+
   async select(userRef: string, payload: LumiSelectRequest, timeoutMs: number): Promise<LumiSelectResult> {
     const body = await this.request(
       userRef,

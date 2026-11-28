@@ -139,8 +139,8 @@ const envSchema = z.object({
   FCM_CLIENT_EMAIL: z.string().optional(),
   /** Clave privada del service account (PEM). En .env usar \\n para saltos de línea. */
   FCM_PRIVATE_KEY: z.string().optional(),
-  /** Clave compartida app ↔ API para registrar tokens FCM */
-  LUMICHAT_DEVICE_KEY: z.string().min(16).optional(),
+  // LUMICHAT_DEVICE_KEY se retiró en Lumi 2.0 (Fase 1.2): LumiChat registra el dispositivo con la
+  // sesión del usuario. Si sigue en el .env, se ignora.
 
   // Asistente Lumi (ia-asistente). Sin URL, las rutas /admin/lumi responden 503.
   LUMI_ASSISTANT_URL: z.string().url().optional(),

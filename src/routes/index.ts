@@ -13,6 +13,10 @@ import { registerProductionAdminRoutes } from './production-admin.routes.js'
 import { registerProductionPublicRoutes } from './production-public.routes.js'
 import { registerSecurityRoutes } from './security.routes.js'
 import { registerLumichatRoutes } from './lumichat.routes.js'
+import { registerLumiMemoryRoutes } from './lumi-memory.routes.js'
+import { registerLumiActivityRoutes } from './lumi-activity.routes.js'
+import { registerLumiGoalRoutes } from './lumi-goals.routes.js'
+import { registerLumiNotificationRoutes } from './lumi-notifications.routes.js'
 import { registerLumiRoutes } from './lumi.routes.js'
 import { registerLumiAutomationRoutes } from './lumi-automation.routes.js'
 import { registerNotificationStreamRoutes } from './notifications-stream.routes.js'
@@ -20,7 +24,10 @@ import { registerLumiInitiativeRoutes } from './lumi-initiatives.routes.js'
 import { registerLumiCapabilityRoutes } from './lumi-capabilities.routes.js'
 import { registerLumiLearningRoutes } from './lumi-learning.routes.js'
 import { registerAdminActivityRoutes } from './admin-activity.routes.js'
+import websocket from '@fastify/websocket'
 import { registerDesktopAgentRoutes } from './lumi-desktop-agent.routes.js'
+import { registerLumiSessionRoutes } from './lumi-session.routes.js'
+import { MAX_MESSAGE_BYTES as DESKTOP_MAX_MESSAGE_BYTES } from '../modules/lumi/desktop-agent/domain/protocol.js'
 
 export function registerErrorHandler(app: FastifyInstance) {
   app.setErrorHandler((error, request, reply) => {
@@ -250,13 +257,22 @@ export async function registerApiRoutes(app: FastifyInstance) {
     await registerAuthExtendedRoutes(api, app.ctx)
     await registerSecurityRoutes(api, app.ctx)
     await registerLumichatRoutes(api, app.ctx)
+    await registerLumiNotificationRoutes(api, app.ctx)
+    await registerLumiMemoryRoutes(api, app.ctx)
+    await registerLumiGoalRoutes(api, app.ctx)
+    await registerLumiActivityRoutes(api, app.ctx)
     await registerLumiRoutes(api, app.ctx)
     await registerLumiAutomationRoutes(api, app.ctx)
     await registerNotificationStreamRoutes(api, app.ctx)
     await registerLumiInitiativeRoutes(api, app.ctx)
     await registerLumiCapabilityRoutes(api, app.ctx)
     await registerLumiLearningRoutes(api, app.ctx)
-    await registerDesktopAgentRoutes(api, app.ctx)
+    // WebSocket: el plugin se registra una vez para el agente de escritorio y la sesión de Lumi.
+    await api.register(async (realtime) => {
+      await realtime.register(websocket, { options: { maxPayload: DESKTOP_MAX_MESSAGE_BYTES } })
+      await registerDesktopAgentRoutes(realtime, app.ctx)
+      await registerLumiSessionRoutes(realtime, app.ctx)
+    })
     await registerAdminRoutes(api, app.ctx)
     await registerAdminActivityRoutes(api, app.ctx)
     await registerPosAdminRoutes(api, app.ctx)

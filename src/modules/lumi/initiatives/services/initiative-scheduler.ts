@@ -1,5 +1,4 @@
 import type { AutomationLock } from '../../automation/domain/automation.store.js'
-import type { InitiativeEngine } from './initiative-engine.js'
 
 export const INITIATIVE_LOCK_KEY = 'lumi:initiatives:lock'
 
@@ -19,7 +18,8 @@ export class InitiativeScheduler {
   private running = false
 
   constructor(
-    private readonly engine: InitiativeEngine,
+    /** Motor de iniciativas (y, desde la Fase 4.3, las propuestas de automatización). */
+    private readonly engine: { runOnce(): Promise<unknown> },
     private readonly lock: AutomationLock,
     private readonly options: { tickMs: number; lockTtlMs: number; firstRunDelayMs: number } = DEFAULT_INITIATIVE_SCHEDULER_OPTIONS,
     private readonly onError: (err: unknown) => void = () => {},

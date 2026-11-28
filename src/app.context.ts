@@ -40,7 +40,21 @@ import { StoreService } from './modules/store/services/store.service.js'
 import { NotificationRepository } from './modules/notifications/infrastructure/notification.repository.js'
 import { NotificationService } from './modules/notifications/services/notification.service.js'
 import { MailService } from './modules/notifications/services/mail.service.js'
-import { PushService } from './modules/notifications/services/push.service.js'
+import { LUMI_SESSION_CHANNEL, LumiSessionHub } from './modules/lumi/session/session.hub.js'
+import {
+  LUMI_PUSH_PERMISSIONS,
+  orderPushAudience,
+  pushAudience,
+  PushService,
+} from './modules/notifications/services/push.service.js'
+import { MemoryEventDedup, RedisEventDedup, type EventDedup } from './modules/lumi/events/event-dedup.js'
+import { LumiNotifier } from './modules/lumi/events/lumi-notifier.js'
+import {
+  MongoNotificationPreferences,
+  type NotificationPreferencesStore,
+  wantsPush,
+} from './modules/lumi/events/notification-preferences.js'
+import { sessionIsActive } from './modules/identity/middleware/auth.middleware.js'
 import { PushDeviceRepository } from './modules/notifications/infrastructure/push-device.repository.js'
 import { DashboardService } from './modules/admin/services/dashboard.service.js'
 import { AdminProductService } from './modules/admin/services/admin-product.service.js'
@@ -134,7 +148,7 @@ import { AutomationCommands } from './modules/lumi/automation/services/automatio
 import { NotificationStreamHub } from './modules/notifications/services/notification-stream.hub.js'
 import { RedisNotificationBus } from './modules/notifications/infrastructure/redis-notification-bus.js'
 import { createFollowUpHandler } from './modules/lumi/automation/services/reminder-handlers.js'
-import { MongoPendingActions } from './modules/lumi/actions/pending-action.js'
+import { MongoPendingActions, type PendingActionStore } from './modules/lumi/actions/pending-action.js'
 import { type ActiveEntityStore, MongoActiveEntities } from './modules/lumi/selector/active-entity.js'
 import { LumiInitiativeRepository } from './modules/lumi/initiatives/infrastructure/lumi-initiative.repository.js'
 import { LumiCapabilityRepository } from './modules/lumi/capabilities/infrastructure/lumi-capability.repository.js'
@@ -160,6 +174,20 @@ import { InitiativeEngine } from './modules/lumi/initiatives/services/initiative
 import { InitiativeScheduler, DEFAULT_INITIATIVE_SCHEDULER_OPTIONS } from './modules/lumi/initiatives/services/initiative-scheduler.js'
 import { LumiInitiativeService } from './modules/lumi/initiatives/services/initiative.service.js'
 import { createDesktopAgentServices, type DesktopAgentServices } from './modules/lumi/desktop-agent/index.js'
+import {
+  DEFAULT_HEALTH_MONITOR_OPTIONS,
+  healthNotice,
+  LumiHealthMonitor,
+  type HealthProbeResult,
+} from './modules/lumi/health/health-monitor.js'
+import { CONVERSATIONS_COLLECTION } from './modules/lumi/conversation/conversation.store.js'
+import { AutomationProposals } from './modules/lumi/automation/services/automation-proposals.js'
+import { MongoMemoryStore } from './modules/lumi/memory/memory.js'
+import { MongoGoalStore } from './modules/lumi/goals/goal.js'
+import { LumiGoalService } from './modules/lumi/goals/goal.service.js'
+import { MongoSummaryStore, type SummaryStore } from './modules/lumi/conversation/compaction.js'
+import { LumiMemoryService } from './modules/lumi/memory/memory.service.js'
+import { hasPermission } from './common/permissions/registry.js'
 
 export interface AppContext {
   env: Env
@@ -170,6 +198,8 @@ export interface AppContext {
   /** Scheduler único del motor de automatización de Lumi. Se arranca desde server.ts. */
   automation: AutomationScheduler
   initiatives: InitiativeScheduler
+  /** Caídas de Redis, la IA Assistant y Ollama (Lumi 2.0, Fase 4.2). Se arranca desde server.ts. */
+  lumiHealth: LumiHealthMonitor
   /** Caducidad periódica de permisos temporales y delegaciones (fuera de la ruta de lectura). */
   securityMaintenance: SecurityMaintenance
   /** Registro de actividad administrativa (solo inserción, HMAC encadenado). */
@@ -225,8 +255,20 @@ export interface AppContext {
     lumiTasks: LumiTaskManager
     lumiInitiatives: LumiInitiativeService
     lumiCommands: AutomationCommands
+    /** Aprobaciones de Lumi (`lumi_approvals`, Lumi 2.0 Fase 4.1): un solo uso, caducan, quedan auditadas. */
+    lumiApprovals: PendingActionStore
+    /** Automatizaciones que Lumi propone (Fase 4.3): aprobaciones `create_automation`. */
+    lumiProposals: AutomationProposals
+    /** Memoria de Lumi por usuario (Fase 5.1, `lumi_memory`). */
+    lumiMemory: LumiMemoryService
+    /** Resúmenes de conversaciones largas (Fase 5.2, `lumi_conversation_summaries`). */
+    lumiSummaries: SummaryStore
+    /** Objetivos con pasos, seguimiento y evaluación (Fase 6.1, `lumi_goals`). */
+    lumiGoals: LumiGoalService
     /** Historial de conversaciones de Lumi (MongoDB, compartido entre clientes). */
     lumiConversations: ConversationStore
+    /** WebSocket de sesión de Lumi: eventos y presencia por usuario (Lumi 2.0, Fase 1.2). */
+    lumiSession: LumiSessionHub
     /** Context Manager de Lumi: entidad activa por conversación (caduca sola). */
     lumiActiveEntities: ActiveEntityStore
     /** Capability Manager: peticiones que ninguna herramienta resuelve, agrupadas para el panel. */
@@ -243,6 +285,7 @@ export interface AppContext {
     /** Lumia Desktop Agent (fase 1: registro y conexión). null si DESKTOP_AGENT_ENABLED=false. */
     desktopAgent: DesktopAgentServices | null
     notificationHub: NotificationStreamHub
+    notificationPreferences: NotificationPreferencesStore
     auth: AuthService
     authorization: AuthorizationService
     twoFactor: TwoFactorService
@@ -496,6 +539,13 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
   )
   mail.logStartupStatus()
   void mail.verifySmtpConnection()
+  // Avisos de Lumi 2.0 (Fase 3.1): preferencias por usuario y deduplicación por ventana.
+  const notificationPreferences = new MongoNotificationPreferences(identityDb)
+  const eventDedup: EventDedup = redisClient ? new RedisEventDedup(redisClient) : new MemoryEventDedup()
+  const audienceDeps = {
+    sessionActive: (sessionId: string, userId: string) => sessionIsActive(sessions, sessionId, userId),
+    permissionsOf: (userId: string) => authorization.resolveEffectivePermissions(userId),
+  }
   const push = new PushService(
     {
       enabled: env.FCM_ENABLED,
@@ -505,6 +555,18 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
     },
     pushDevices,
     logger,
+    {
+      // LumiChat: solo sesiones vivas de usuarios que hoy pueden ver pedidos (Lumi 2.0, Fase 1.2) y
+      // que no silenciaron los pedidos ni están en su horario de silencio (Fase 3.1).
+      orderAudience: orderPushAudience({
+        ...audienceDeps,
+        wants: async (userId) =>
+          wantsPush(await notificationPreferences.get(userId), 'orders', new Date(), DEFAULT_AUTOMATION_TIMEZONE),
+      }),
+      // Avisos de Lumi: el notificador ya aplicó las preferencias; aquí, sesión y permisos.
+      lumiAudience: pushAudience(audienceDeps, LUMI_PUSH_PERMISSIONS),
+      dedup: eventDedup,
+    },
   )
   const store = new StoreService(storeSettings, storeBanners)
   const adminDashboard = new DashboardService(users, sessions, products, orders, promotions, favorites)
@@ -624,18 +686,47 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
     redisClient ? await RedisNotificationBus.create(redisClient, logger) : undefined,
     (err) => logger.warn({ err }, 'notification stream bus publish failed'),
   )
-  const automationSink = new RepositoryNotificationSink(notifications, notificationHub)
+  // Sesión de Lumi (LumiChat): mismo reparto por Redis, en su propio canal.
+  const lumiSession = new LumiSessionHub(
+    redisClient ? await RedisNotificationBus.create(redisClient, logger, LUMI_SESSION_CHANNEL) : undefined,
+    (err) => logger.warn({ err }, 'lumi session bus publish failed'),
+  )
+  // Todos los avisos de Lumi (rutinas, seguimientos, iniciativas) salen por el notificador: deduplica,
+  // guarda en el centro de notificaciones y envía push a los teléfonos del usuario (Fase 3.1).
+  const automationSink = new LumiNotifier(new RepositoryNotificationSink(notifications, notificationHub), {
+    push,
+    preferences: notificationPreferences,
+    dedup: eventDedup,
+    timezone: DEFAULT_AUTOMATION_TIMEZONE,
+    logger,
+  })
   const automationWorker = new AutomationWorker(
     lumiAutomationRepo,
     automationSink,
     { ...DEFAULT_WORKER_OPTIONS, now: () => new Date() },
     { follow_up: createFollowUpHandler(lumiAutomationRepo, automationSink) },
   )
-  // Acciones de Lumi que esperan confirmación (p. ej. borrar una rutina). Caducan con un índice TTL.
+  // Aprobaciones de Lumi (borrar una rutina, acciones en el equipo): caducan, un solo uso y quedan
+  // registradas 90 días en lumi_approvals (sustituye a lumi_pending_actions).
   const lumiPendingActions = new MongoPendingActions(identityDb)
   await lumiPendingActions
     .ensureIndexes()
     .catch((err) => logger.warn({ err }, 'lumi pending action indexes skipped'))
+  // Resúmenes de conversaciones largas (Fase 5.2): uno por conversación.
+  const lumiSummaries = new MongoSummaryStore(identityDb)
+  await lumiSummaries
+    .ensureIndexes()
+    .catch((err) => logger.warn({ err }, 'lumi summary indexes skipped'))
+  // Objetivos de Lumi (Fase 6.1).
+  const lumiGoalStore = new MongoGoalStore(identityDb)
+  await lumiGoalStore
+    .ensureIndexes()
+    .catch((err) => logger.warn({ err }, 'lumi goal indexes skipped'))
+  // Memoria de Lumi (Fase 5.1): lo que cada administrador le pidió recordar, con versiones.
+  const lumiMemoryStore = new MongoMemoryStore(identityDb)
+  await lumiMemoryStore
+    .ensureIndexes()
+    .catch((err) => logger.warn({ err }, 'lumi memory indexes skipped'))
   // Entidad de la que se habla en cada conversación de Lumi ("¿y sus pagos?"). Índice TTL.
   const lumiActiveEntities = new MongoActiveEntities(identityDb)
   await lumiActiveEntities
@@ -714,8 +805,18 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
     // Cada usuario solo recibe iniciativas de los datos que puede ver (permisos efectivos, con caché).
     (userId) => authorization.resolveEffectivePermissions(userId),
   )
+  // Cada barrido de iniciativas revisa también si hay automatizaciones que proponer (Fase 4.3).
   const initiatives = new InitiativeScheduler(
-    initiativeEngine,
+    {
+      runOnce: async () => {
+        await initiativeEngine.runOnce()
+        const proposals = await lumiProposals.runOnce()
+        if (proposals.proposed) logger.info({ lumiProposals: proposals }, 'Lumi automation proposals created')
+        // Objetivos (Fase 6.1): evaluación al vencer y aviso si llevan una semana sin avances.
+        const goals = await lumiGoals.runOnce()
+        if (goals.evaluated || goals.nudged) logger.info({ lumiGoals: goals }, 'Lumi goals reviewed')
+      },
+    },
     redisClient ? new RedisAutomationLock(redisClient) : new LocalAutomationLock(),
     DEFAULT_INITIATIVE_SCHEDULER_OPTIONS,
     (err) => logger.error({ err }, 'Lumi initiative scheduler tick failed'),
@@ -753,6 +854,91 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
       timezone: DEFAULT_AUTOMATION_TIMEZONE,
     }),
   )
+  // Salud de Lumi (Fase 4.2): avisa una vez al caer y otra al volver a quien usa Lumi (admin.access +
+  // lumi.use): dueños de un LumiChat activo y quien habló con Lumi en los últimos 30 días.
+  const healthRecipients = async (): Promise<string[]> => {
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60_000)
+    const [devices, talkers] = await Promise.all([
+      pushDevices.listActiveRecipients().catch(() => []),
+      identityDb
+        .collection<{ userId: string }>(CONVERSATIONS_COLLECTION)
+        .distinct('userId', { updatedAt: { $gte: since } })
+        .catch(() => [] as string[]),
+    ])
+    const candidates = [...new Set([...devices.map((d) => d.userId), ...talkers])].slice(0, 50)
+    const allowed: string[] = []
+    for (const userId of candidates) {
+      const keys = await authorization.resolveEffectivePermissions(userId).catch(() => [])
+      if (LUMI_PUSH_PERMISSIONS.every((p) => hasPermission(keys, p))) allowed.push(userId)
+    }
+    return allowed
+  }
+  // Automatizaciones propuestas por Lumi (Fase 4.3): misma audiencia que los avisos de salud.
+  const lumiProposals = new AutomationProposals({
+    approvals: lumiPendingActions,
+    candidates: healthRecipients,
+    hasReviewRoutine: async (userId) =>
+      (await lumiAutomationRepo.listTasksForUser(userId)).some(
+        (t) => t.kind === 'initiative_review' && t.parentTaskId === null,
+      ),
+    createReviewRoutine: async (userId, time) => {
+      await lumiTasks.createRoutine(userId, {
+        title: 'Revisión diaria de iniciativas',
+        description: null,
+        taskKind: 'initiative_review',
+        time,
+        timezone: DEFAULT_AUTOMATION_TIMEZONE,
+        followUpTime: null,
+      })
+    },
+    notify: (input) => automationSink.notify(input),
+  })
+
+  // Objetivos (Fase 6.1): los recordatorios de los pasos son tareas normales del gestor de tareas.
+  const lumiGoals = new LumiGoalService({
+    store: lumiGoalStore,
+    tasks: {
+      createReminder: async (userId, title, runAt) =>
+        (await lumiTasks.create(userId, { title, kind: 'reminder', schedule: { type: 'once', runAt: runAt.toISOString() } })).id,
+      closeReminder: async (userId, taskId) => {
+        await lumiTasks.complete(userId, taskId).catch(() => undefined)
+      },
+    },
+    approvals: lumiPendingActions,
+    generate: lumiAssistantForTests
+      ? async (userId, instructions, text, maxTokens) =>
+          (await lumiAssistantForTests.generate(userId, instructions, text, maxTokens, 0.3)).text
+      : null,
+    notify: (input) => automationSink.notify(input),
+    canNotify: async (userId) => {
+      const keys = await authorization.resolveEffectivePermissions(userId)
+      return LUMI_PUSH_PERMISSIONS.every((p) => hasPermission(keys, p))
+    },
+    timezone: DEFAULT_AUTOMATION_TIMEZONE,
+  })
+
+  const lumiHealth = new LumiHealthMonitor(
+    async (): Promise<HealthProbeResult> => {
+      const redis = redisClient ? await redisManager.ping() : null
+      if (!lumiAssistantForTests) return { redis, assistant: null, ollama: null }
+      const deps = await lumiAssistantForTests.dependencies()
+      return { redis, assistant: deps !== null, ollama: deps?.ollama ?? null }
+    },
+    async (transition) => {
+      const log = transition.status === 'down' ? logger.error.bind(logger) : logger.info.bind(logger)
+      log({ lumiHealth: transition }, `Lumi dependency ${transition.component} ${transition.status}`)
+      const notice = healthNotice(transition, DEFAULT_AUTOMATION_TIMEZONE)
+      for (const userId of await healthRecipients()) {
+        await automationSink
+          .notify({ userId, ...notice })
+          .catch((err) => logger.warn({ err, userId }, 'Lumi health notice not delivered'))
+      }
+    },
+    DEFAULT_HEALTH_MONITOR_OPTIONS,
+    () => new Date(),
+    (err) => logger.warn({ err }, 'Lumi health check failed'),
+  )
+
   const automation = new AutomationScheduler(
     lumiAutomationRepo,
     redisClient ? new RedisAutomationLock(redisClient) : new LocalAutomationLock(),
@@ -770,6 +956,7 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
     cache,
     automation,
     initiatives,
+    lumiHealth,
     activityAudit,
     securityMaintenance: new SecurityMaintenance(
       () => authorization.expireOverdueGrants(),
@@ -827,7 +1014,13 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
       lumiTasks,
       lumiInitiatives,
       lumiCommands,
+      lumiApprovals: lumiPendingActions,
+      lumiProposals,
+      lumiMemory: new LumiMemoryService(lumiMemoryStore),
+      lumiSummaries,
+      lumiGoals,
       lumiConversations,
+      lumiSession,
       lumiActiveEntities,
       lumiCapabilities,
       lumiCapabilityTests,
@@ -837,6 +1030,7 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
       lumiTurnMetrics,
       desktopAgent,
       notificationHub,
+      notificationPreferences,
       auth,
       authorization,
       twoFactor,
@@ -899,9 +1093,11 @@ export async function createAppContext(env: Env, logger: AppLogger): Promise<App
 export async function shutdownAppContext(ctx: AppContext): Promise<void> {
   ctx.automation.stop()
   ctx.initiatives.stop()
+  ctx.lumiHealth.stop()
   ctx.securityMaintenance.stop()
   ctx.services.desktopAgent?.shutdown()
   await ctx.services.notificationHub.close()
+  await ctx.services.lumiSession.close()
   await ctx.redis.close()
   await ctx.mongo.closeAll()
 }

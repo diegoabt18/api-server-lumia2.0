@@ -1,3 +1,7 @@
+import { ConversationCompactor } from '../modules/lumi/conversation/compaction.js'
+import { CONVERSATION_HISTORY_MESSAGES } from '../modules/lumi/conversation/conversation.service.js'
+import { joinContext } from '../modules/lumi/services/context-budget.js'
+import { registerLumiApprovalRoutes } from './lumi-approvals.routes.js'
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { AppContext } from '../app.context.js'
@@ -6,6 +10,7 @@ import { AppError } from '../common/errors/app.error.js'
 import { PERMISSION_REGISTRY, hasPermission } from '../common/permissions/registry.js'
 import { adminGuard } from '../modules/admin/middleware/admin-guard.js'
 import type { AuthenticatedRequest } from '../modules/identity/middleware/auth.middleware.js'
+import type { LumiPresenceState } from '../modules/lumi/session/session.protocol.js'
 import { LumiConversationService } from '../modules/lumi/conversation/conversation.service.js'
 import {
   LumiAssistantClient,
@@ -60,6 +65,14 @@ import {
  * El navegador nunca recibe la URL ni la clave de ia-asistente.
  */
 
+/** Recuerdos primero (acotados) y después el contexto de la pantalla, sin pasar del límite. */
+export function withMemory(memory: string, page: string | undefined): string | undefined {
+  return joinContext(memory, page)
+}
+
+/** Margen para enlazar una aprobación con el turno que la pidió (se guarda en el mismo turno). */
+const APPROVAL_LINK_WINDOW_MS = 2 * 60_000
+
 export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) {
   const { env } = ctx
   const g = (permission: (typeof PERMISSION_REGISTRY)[keyof typeof PERMISSION_REGISTRY]) =>
@@ -106,7 +119,24 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
       .catch((err) => request.log.warn({ err }, 'Lumi music selection not bound to its conversation'))
 
   /** Historial en el Server (MongoDB); la IA Assistant solo interpreta y genera. */
-  const conversations = new LumiConversationService(ctx.services.lumiConversations, client)
+  const conversations = new LumiConversationService(
+    ctx.services.lumiConversations,
+    client,
+    undefined,
+    undefined,
+    ctx.services.lumiSession,
+    // Compactación (Fase 5.2): lo que sale de la ventana se resume con la IA Assistant.
+    new ConversationCompactor({
+      conversations: ctx.services.lumiConversations,
+      summaries: ctx.services.lumiSummaries,
+      generate: client
+        ? async (userId, instructions, text, maxTokens) =>
+            (await client.generate(userId, instructions, text, maxTokens, 0.2)).text
+        : null,
+      historyMessages: CONVERSATION_HISTORY_MESSAGES,
+      onError: (err) => ctx.logger.warn({ err }, 'Lumi conversation compaction failed'),
+    }),
+  )
 
   const requireClient = (): LumiAssistantClient => {
     if (!client)
@@ -115,6 +145,30 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
   }
 
   const userIdOf = (request: unknown): string => (request as AuthenticatedRequest).auth.userId
+
+  /** Presencia de los turnos que no pasan por el modelo (herramientas y confirmaciones del equipo). */
+  const publishPresence = (request: FastifyRequest, state: LumiPresenceState, conversationId: string | null) =>
+    ctx.services.lumiSession.publish(userIdOf(request), {
+      type: 'presence',
+      state,
+      conversationId,
+      at: new Date().toISOString(),
+    })
+
+  /**
+   * Auditoría (Fase 4.3): la aprobación que pidió este turno queda enlazada con su conversación. El
+   * turno se guarda justo después de crearla, así que basta mirar los últimos segundos.
+   */
+  const linkApprovals = (request: FastifyRequest, conversationId: string) => {
+    const since = new Date(Date.now() - APPROVAL_LINK_WINDOW_MS)
+    void ctx.services.lumiApprovals
+      .attachConversation(userIdOf(request), conversationId, since)
+      .catch((err) => request.log.warn({ err }, 'Lumi approval not linked to its conversation'))
+    // Los recuerdos guardados desde el chat también llevan su conversación (procedencia, Fase 5.1).
+    void ctx.services.lumiMemory
+      .attachConversation(userIdOf(request), conversationId, since)
+      .catch((err) => request.log.warn({ err }, 'Lumi memory not linked to its conversation'))
+  }
 
   /**
    * Guarda en el historial un turno resuelto por reglas (recordatorios), sin llamar al modelo, y
@@ -127,7 +181,9 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
     conversationId: string | undefined,
   ): Promise<string> => {
     try {
-      return (await conversations.recordExchange(userIdOf(request), message, answer, conversationId)).conversationId
+      const saved = (await conversations.recordExchange(userIdOf(request), message, answer, conversationId)).conversationId
+      linkApprovals(request, saved)
+      return saved
     } catch (err) {
       request.log.warn({ err }, 'Lumi automated turn not saved')
       return conversationId ?? randomUUID()
@@ -163,9 +219,20 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
     request: FastifyRequest,
     message: string,
     confirmationId?: string,
+    conversationId?: string,
   ): Promise<{ text: string; musicSelection?: LumiMusicSelection } | null> => {
     const desktop = await resolveDesktopReply(toolContext(request), message, confirmationId)
-    if (desktop) return desktop
+    if (desktop) {
+      // La acción pendiente se resolvió (o ya no existía): Lumi deja de esperar la aprobación.
+      publishPresence(request, 'idle', conversationId ?? null)
+      return desktop
+    }
+    // Memoria (Fase 5.1): «recuerda que…» sin fecha ni hora, «olvida…», «¿qué recuerdas?».
+    const remembered = await ctx.services.lumiMemory.handle(userIdOf(request), message)
+    if (remembered !== null) return { text: remembered }
+    // Objetivos (Fase 6.1): «¿cómo van mis objetivos?», por reglas y sin modelo.
+    const goals = await ctx.services.lumiGoals.handle(userIdOf(request), message)
+    if (goals !== null) return { text: goals }
     const text = await ctx.services.lumiCommands.handle(userIdOf(request), message)
     return text === null ? null : { text }
   }
@@ -201,38 +268,53 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
     const references: LumiReference[] = []
     let entity: LumiEntityRef | undefined
     let musicSelection: LumiMusicSelection | undefined
-    for (const match of matches) {
-      const result = await executeTool(request, match)
-      yield toolEvent(match, result.rows)
-      if (result.musicSelection) {
-        await musicCandidatesStore.store(userIdOf(request), result.musicSelection)
-        musicSelection = result.musicSelection
+    let awaitingApproval = false
+    // Sin guardar el turno (la herramienta falló), la presencia termina en «error».
+    let finalState: LumiPresenceState = 'error'
+    let finalConversation = conversationId ?? null
+    publishPresence(request, 'working', finalConversation)
+    try {
+      for (const match of matches) {
+        const result = await executeTool(request, match)
+        yield toolEvent(match, result.rows)
+        if (result.musicSelection) {
+          await musicCandidatesStore.store(userIdOf(request), result.musicSelection)
+          musicSelection = result.musicSelection
+        }
+        // Música: el estado real del reproductor, para que el chat muestre el reproductor.
+        if (result.music) yield { type: 'music', state: result.music }
+        // Equipo: la acción espera respuesta; el chat la muestra con botones.
+        if (result.confirmation) {
+          awaitingApproval = true
+          yield { type: 'confirmation', ...result.confirmation }
+        }
+        texts.push(result.text)
+        references.push(...(result.references ?? []))
+        entity = result.entity ?? entity
       }
-      // Música: el estado real del reproductor, para que el chat muestre el reproductor.
-      if (result.music) yield { type: 'music', state: result.music }
-      // Equipo: la acción espera respuesta; el chat la muestra con botones.
-      if (result.confirmation) yield { type: 'confirmation', ...result.confirmation }
-      texts.push(result.text)
-      references.push(...(result.references ?? []))
-      entity = result.entity ?? entity
+      const text = texts.join('\n\n')
+      // Las referencias salen de los datos leídos (ids reales) y se guardan con la respuesta.
+      const saved = await conversations.recordExchange(userIdOf(request), message, text, conversationId, references)
+      finalConversation = saved.conversationId
+      if (awaitingApproval) linkApprovals(request, saved.conversationId)
+      finalState = awaitingApproval ? 'waiting_approval' : 'idle'
+      // Context Manager: la entidad de la respuesta queda activa para el turno siguiente.
+      if (entity) {
+        await ctx.services.lumiActiveEntities
+          .set(userIdOf(request), saved.conversationId, entity, new Date())
+          .catch((err) => request.log.warn({ err }, 'Lumi active entity not saved'))
+      }
+      // Los candidatos van con el id real de la conversación, ya guardada.
+      if (musicSelection) {
+        await bindMusicSelection(request, musicSelection, saved.conversationId)
+        yield musicCandidatesEvent(musicSelection, saved.conversationId)
+      }
+      yield { type: 'token', text }
+      if (references.length) yield { type: 'references', references }
+      yield { type: 'done', conversationId: saved.conversationId }
+    } finally {
+      publishPresence(request, finalState, finalConversation)
     }
-    const text = texts.join('\n\n')
-    // Las referencias salen de los datos leídos (ids reales) y se guardan con la respuesta.
-    const saved = await conversations.recordExchange(userIdOf(request), message, text, conversationId, references)
-    // Context Manager: la entidad de la respuesta queda activa para el turno siguiente.
-    if (entity) {
-      await ctx.services.lumiActiveEntities
-        .set(userIdOf(request), saved.conversationId, entity, new Date())
-        .catch((err) => request.log.warn({ err }, 'Lumi active entity not saved'))
-    }
-    // Los candidatos van con el id real de la conversación, ya guardada.
-    if (musicSelection) {
-      await bindMusicSelection(request, musicSelection, saved.conversationId)
-      yield musicCandidatesEvent(musicSelection, saved.conversationId)
-    }
-    yield { type: 'token', text }
-    if (references.length) yield { type: 'references', references }
-    yield { type: 'done', conversationId: saved.conversationId }
   }
 
   /**
@@ -465,7 +547,15 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
     if (modes.webDenied) throw AppError.forbidden('Sin permiso para la búsqueda web de Lumi')
     if (modes.webSearch) return { context: undefined, webSearch: true, reasoning: modes.reasoning, capabilities }
     return {
-      context: await buildContext(request, body.context),
+      context: withMemory(
+        await ctx.services.lumiMemory
+          .contextFor(userIdOf(request))
+          .catch((err) => {
+            request.log.warn({ err }, 'Lumi memory not loaded')
+            return ''
+          }),
+        await buildContext(request, body.context),
+      ),
       webSearch: false,
       reasoning: modes.reasoning,
       capabilities,
@@ -548,7 +638,7 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
     const parsed = lumiChatBodySchema.safeParse(request.body)
     if (!parsed.success) throw AppError.badRequest('Invalid input', parsed.error.flatten())
     // Confirmaciones del equipo y órdenes de recordatorio: reglas y backend, sin llamar al modelo.
-    const automated = await commandReply(request, parsed.data.message, parsed.data.confirmationId)
+    const automated = await commandReply(request, parsed.data.message, parsed.data.confirmationId, parsed.data.conversationId)
     if (automated !== null) {
       recordTurn(request, { stage: 'automation', interpretation: null })
       if (automated.musicSelection) await musicCandidatesStore.store(userIdOf(request), automated.musicSelection)
@@ -628,7 +718,7 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
       const parsed = lumiChatBodySchema.safeParse(request.body)
       if (!parsed.success) throw AppError.badRequest('Invalid input', parsed.error.flatten())
 
-      const automated = await commandReply(request, parsed.data.message, parsed.data.confirmationId)
+      const automated = await commandReply(request, parsed.data.message, parsed.data.confirmationId, parsed.data.conversationId)
       const learnedReply = automated === null ? await learningTurn(request, parsed.data.message) : null
       const plan =
         automated === null && learnedReply === null
@@ -803,6 +893,9 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
 
   // «/music X», «/play X» y «/reproduce X» van por el chat como la herramienta `device.play_music`
   // (modules/lumi/tools/desktop.tools.ts): equipo, permisos, confirmación y verificación del agente.
+
+  // Aprobaciones (Fase 4.1): mismas dependencias que las confirmaciones del chat.
+  await registerLumiApprovalRoutes(api, ctx, { toolContext, publishPresence })
 
   api.get('/admin/lumi/usage', { preHandler: g(PERMISSION_REGISTRY.LUMI_USE) }, async (request) => {
     const parsed = lumiUsageQuerySchema.safeParse(request.query)

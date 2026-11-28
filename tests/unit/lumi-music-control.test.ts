@@ -187,6 +187,7 @@ function setup(outcome: LumiDesktopOutcome, operations = ['browser.media.control
     approve: async () => undefined,
     savePending: async () => ({ id: 'x', expiresAt: NOW }),
     takePending: async () => null,
+    settlePending: async () => undefined,
   }
   const none = async () => []
   const ctx: LumiToolContext = {

@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { AppError } from '../../../common/errors/app.error.js'
 import { hasPermission, type PermissionId } from '../../../common/permissions/registry.js'
-import type { AccessTokenPayload } from '../domain/session.entity.js'
+import type { AccessTokenPayload, SessionEntity } from '../domain/session.entity.js'
 import { JwtTokenService } from '../infrastructure/jwt.service.js'
 import { SessionRepository } from '../infrastructure/session.repository.js'
 import type { AuthorizationService } from '../../security/services/authorization.service.js'
@@ -13,6 +13,31 @@ export type AuthenticatedRequest = FastifyRequest & {
 }
 
 const jwtService = new JwtTokenService()
+
+/** Sesión viva del usuario: no revocada, activa, con refresh y sin caducar. */
+export function isSessionUsable(
+  session: Pick<SessionEntity, 'revokedAt' | 'isActive' | 'refreshTokenHash' | 'userId' | 'expiresAt'>,
+  userId: string,
+  now = Date.now(),
+): boolean {
+  return Boolean(
+    !session.revokedAt &&
+      session.isActive !== false &&
+      session.refreshTokenHash &&
+      session.userId === userId &&
+      session.expiresAt.getTime() > now,
+  )
+}
+
+/** ¿Sigue viva la sesión? (push a dispositivos, sesiones WebSocket abiertas). */
+export async function sessionIsActive(
+  sessions: Pick<SessionRepository, 'findByIdSafe'>,
+  sessionId: string,
+  userId: string,
+): Promise<boolean> {
+  const session = await sessions.findByIdSafe(sessionId)
+  return Boolean(session && isSessionUsable(session, userId))
+}
 
 export async function resolveAuth(
   request: FastifyRequest,
@@ -29,16 +54,7 @@ export async function resolveAuth(
   if (!payload) return null
 
   const session = await sessions.findByIdSafe(payload.sessionId)
-  if (
-    !session ||
-    session.revokedAt ||
-    session.isActive === false ||
-    !session.refreshTokenHash ||
-    session.userId !== payload.userId ||
-    session.expiresAt.getTime() <= Date.now()
-  ) {
-    return null
-  }
+  if (!session || !isSessionUsable(session, payload.userId)) return null
 
   const sessionV = session.permissionsVersion ?? 1
   const jwtV = payload.permissionsVersion ?? 1

@@ -28,6 +28,7 @@ function formatRate(rate: number): string {
 export const productsTaxed: LumiTool<Record<string, never>> = {
   name: 'products.taxed',
   capabilityKey: 'none-confi-impuesto-tieie-957b9d',
+  policy: 'A',
   label: 'Buscando productos con IVA',
   capability: 'Productos con IVA configurado y su tasa',
   example: '¿Qué productos tienen IVA configurado?',

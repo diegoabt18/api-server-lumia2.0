@@ -38,6 +38,7 @@ import type {
   LumiTool,
   LumiToolContext,
   LumiToolName,
+  LumiToolPolicy,
   LumiToolResult,
 } from './tool.types.js'
 
@@ -309,6 +310,7 @@ async function execute(
     deviceId: device.id,
     operation,
     args,
+    onStarted: ctx.onExecution,
   })
 }
 
@@ -827,6 +829,7 @@ async function playVideo(
     timeoutMs: MEDIA_PLAY_TIMEOUT_MS,
     onStarted: (id) => {
       executionId = id
+      ctx.onExecution?.(id)
       ctx.log?.info({ ...trace, executionId, deviceId: device.id, videoId }, 'lumi.music.dispatched')
     },
     onStage: (stage) => report(STAGE_STATE[stage], stage),
@@ -1051,11 +1054,64 @@ export async function resolveDesktopReply(
     isConfirmation(normalized) || (remember && /^(?:si|confirmo|adelante|hazlo)\b/.test(normalized))
   const rejected = !confirmed && isRejection(normalized)
   if (!confirmed && !rejected) return null
-  const payload = await port.takePending(ctx.userId, confirmationId)
+  const taken = await port.takePending(ctx.userId, confirmationId, {
+    decision: confirmed ? 'approved' : 'rejected',
+    via: confirmationId ? 'button' : 'chat',
+  })
   // Botón de una tarjeta que ya no está vigente (caducó, ya se respondió o hay otra más reciente).
-  if (!payload && confirmationId) return result('Esa confirmación ya no está vigente; no hice nada.', 0)
-  if (!payload) return null
-  return confirmed ? confirmDesktopAction(ctx, payload, remember) : result(rejectDesktopAction(payload), 0)
+  if (!taken && confirmationId) return result('Esa confirmación ya no está vigente; no hice nada.', 0)
+  if (!taken) return null
+  return confirmed ? runApproved(ctx, taken, remember) : result(rejectDesktopAction(taken.payload), 0)
+}
+
+/**
+ * Resuelve una acción del equipo por su id (API de aprobaciones, Lumi 2.0 Fase 4.1). null si ya no
+ * está vigente.
+ */
+export async function resolveDesktopApproval(
+  ctx: LumiToolContext,
+  id: string,
+  decision: 'approved' | 'rejected',
+  remember: boolean,
+): Promise<LumiToolResult | null> {
+  const port = ctx.deps.desktop
+  if (!port) return null
+  const taken = await port.takePending(ctx.userId, id, { decision, via: 'api' })
+  if (!taken) return null
+  return decision === 'approved' ? runApproved(ctx, taken, remember) : result(rejectDesktopAction(taken.payload), 0)
+}
+
+/** Ejecuta la acción aprobada y deja en la aprobación el resultado y la ejecución del equipo. */
+async function runApproved(
+  ctx: LumiToolContext,
+  taken: { id: string; payload: Record<string, string> },
+  remember: boolean,
+): Promise<LumiToolResult> {
+  const port = ctx.deps.desktop!
+  let executionId: string | undefined
+  const tracked: LumiToolContext = {
+    ...ctx,
+    onExecution: (id) => {
+      executionId ??= id
+      ctx.onExecution?.(id)
+    },
+  }
+  try {
+    const done = await confirmDesktopAction(tracked, taken.payload, remember)
+    await port
+      .settlePending(taken.id, { status: 'done', text: done.text, ...(executionId ? { executionId } : {}) })
+      .catch((err: unknown) => ctx.log?.warn({ err }, 'lumi approval outcome not saved'))
+    return done
+  } catch (err) {
+    await port
+      .settlePending(taken.id, {
+        status: 'error',
+        text: 'La acción falló al ejecutarse.',
+        ...(executionId ? { executionId } : {}),
+      })
+      .catch(() => undefined)
+    throw err
+  }
 }
 
 export function rejectDesktopAction(payload: Record<string, string>): string {
@@ -1095,6 +1151,7 @@ interface DeviceToolSpec {
   description: string
   permission: PermissionId
   effect: 'read' | 'control'
+  policy: LumiToolPolicy
   args: readonly LumiSelectorArg[]
   ask?: string
   /** `normalized`: el mensaje, de donde salen los valores cerrados (nunca del modelo). */
@@ -1162,6 +1219,7 @@ const SPECS: readonly DeviceToolSpec[] = [
       'Ver los equipos de escritorio del usuario, si están conectados y qué pueden hacer',
     permission: PERMISSION_REGISTRY.DESKTOP_DEVICES_READ,
     effect: 'read',
+    policy: 'A',
     args: [],
     fromArgs: () => ({ input: {} }),
     match: (n) =>
@@ -1193,6 +1251,7 @@ const SPECS: readonly DeviceToolSpec[] = [
     description: 'Abrir una página web (URL o dominio) en el navegador del equipo del usuario',
     permission: PERMISSION_REGISTRY.DESKTOP_BROWSER_CONTROL,
     effect: 'control',
+    policy: 'C',
     args: [
       {
         name: 'url',
@@ -1233,6 +1292,7 @@ const SPECS: readonly DeviceToolSpec[] = [
       'Poner una canción o un artista en YouTube, en el navegador del equipo del usuario (con el reproductor oficial)',
     permission: PERMISSION_REGISTRY.DESKTOP_BROWSER_CONTROL,
     effect: 'control',
+    policy: 'C',
     args: [
       {
         name: 'cancion',
@@ -1283,6 +1343,7 @@ const SPECS: readonly DeviceToolSpec[] = [
       'Controlar la música que Lumia puso en YouTube en el equipo: pausa, reanudar, siguiente, anterior, adelantar o retroceder segundos, volumen y qué está sonando',
     permission: PERMISSION_REGISTRY.DESKTOP_BROWSER_CONTROL,
     effect: 'control',
+    policy: 'B',
     args: [
       {
         name: 'accion',
@@ -1343,6 +1404,7 @@ const SPECS: readonly DeviceToolSpec[] = [
       'Leer la página abierta en el navegador del equipo: título, dirección y elementos que se pueden usar',
     permission: PERMISSION_REGISTRY.DESKTOP_BROWSER_READ,
     effect: 'read',
+    policy: 'A',
     args: [DEVICE_ARG],
     fromArgs: (a) => ({ input: { device: deviceOf(a) } }),
     match: (n) =>
@@ -1376,6 +1438,7 @@ const SPECS: readonly DeviceToolSpec[] = [
       'Pulsar un botón, enlace o casilla de la página abierta en el navegador del equipo, por su nombre visible',
     permission: PERMISSION_REGISTRY.DESKTOP_BROWSER_CONTROL,
     effect: 'control',
+    policy: 'C',
     args: [
       {
         name: 'elemento',
@@ -1401,6 +1464,7 @@ const SPECS: readonly DeviceToolSpec[] = [
     description: 'Escribir un texto en un campo de la página abierta en el navegador del equipo',
     permission: PERMISSION_REGISTRY.DESKTOP_BROWSER_CONTROL,
     effect: 'control',
+    policy: 'C',
     args: [
       { name: 'texto', kind: 'str', required: true, description: 'texto exacto a escribir' },
       { name: 'campo', kind: 'str', required: true, description: 'nombre visible del campo' },
@@ -1429,6 +1493,7 @@ const SPECS: readonly DeviceToolSpec[] = [
     description: 'Ver las aplicaciones y ventanas abiertas en el equipo del usuario',
     permission: PERMISSION_REGISTRY.DESKTOP_APPS_READ,
     effect: 'read',
+    policy: 'A',
     args: [DEVICE_ARG],
     fromArgs: (a) => ({ input: { device: deviceOf(a) } }),
     match: (n) =>
@@ -1461,6 +1526,7 @@ const SPECS: readonly DeviceToolSpec[] = [
     description: 'Leer los elementos (botones, campos) de una aplicación abierta en el equipo',
     permission: PERMISSION_REGISTRY.DESKTOP_APPS_READ,
     effect: 'read',
+    policy: 'A',
     args: [
       {
         name: 'app',
@@ -1505,6 +1571,7 @@ const SPECS: readonly DeviceToolSpec[] = [
       'Pulsar un botón o elemento de una aplicación abierta en el equipo, por su nombre visible',
     permission: PERMISSION_REGISTRY.DESKTOP_APPS_CONTROL,
     effect: 'control',
+    policy: 'C',
     args: [
       { name: 'elemento', kind: 'str', required: true, description: 'nombre visible del botón' },
       { name: 'app', kind: 'str', required: true, description: 'nombre de la aplicación' },
@@ -1533,6 +1600,7 @@ const SPECS: readonly DeviceToolSpec[] = [
     description: 'Escribir un texto en un campo de una aplicación abierta en el equipo',
     permission: PERMISSION_REGISTRY.DESKTOP_APPS_CONTROL,
     effect: 'control',
+    policy: 'C',
     args: [
       { name: 'texto', kind: 'str', required: true, description: 'texto exacto a escribir' },
       { name: 'campo', kind: 'str', required: true, description: 'nombre visible del campo' },
@@ -1666,6 +1734,7 @@ function deviceTool(spec: DeviceToolSpec): LumiTool<DeviceInput> {
     example: spec.example,
     permission: spec.permission,
     external: { effect: spec.effect },
+    policy: spec.policy,
     match: (normalized, original) => spec.match?.(normalized, original) ?? null,
     selector: {
       description: spec.description,
