@@ -1,5 +1,63 @@
 # Lumi 2.0 — Registro de cambios
 
+## Fase 2.2 — Voz propia de Lumi en LumiChat (2026-12-03)
+
+Sin commits. Solo cambia **LumiChat**. Probado en el OPPO (CPH2205, Android 13).
+
+**Qué es:** una voz Piper (VITS, *medium*, 22.050 Hz) afinada desde `es_MX/ald/medium` con 1.500 frases
+que dijo la voz «Ono_Anna» de Qwen3-TTS (Apache-2.0) en español, entrenada en Google Colab
+(`lumichat/voice-training/`). Suena **en el teléfono, sin conexión**, con sherpa-onnx.
+
+| Cambio | Detalle |
+|---|---|
+| `app/src/main/assets/tts/` (nuevo, ~62 MB) | `lumi.onnx` (el `.onnx` exportado + metadatos de sherpa-onnx: `model_type=vits`, `comment=piper`, `voice=es-419`, `has_espeak=1`…), `tokens.txt` (sin los 5 diptongos ingleses de varios caracteres, que sherpa-onnx no lee) y `espeak-ng-data/` solo con español (1 MB de los 18 MB). Se generan con `voice-training/preparar_voz_sherpa.py` (sin el paquete `onnx`). Huellas de la exportación en uso (la segunda, más entrenada): `.onnx` original `c7974da1…a1ca505`, `lumi.onnx` `4aec0346…81fa0fda` (la primera era `2e0c6cd5…afd2536dc`) |
+| `espeak-ng-data.tar.bz2` | 7,25 MB, https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models, SHA-256 `4135ccf82e1f40613491c0874d4945ae9e9c7840933d8e25a6f9e003d9ebf533`, GPL-3.0. Descarga autorizada por el usuario |
+| sherpa-onnx **2.0.3 → 1.13.8** | La 2.0.0 quitó espeak-ng (k2-fsa/sherpa-onnx#4055): con ella la voz Piper no convierte texto en sonidos. `sherpa-onnx-1.13.8.aar`, 50,1 MB, SHA-256 `633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13bd96`, descarga autorizada. Actualizados `build.gradle.kts`, `scripts/fetch-sherpa-onnx.ps1` y `WAKE_WORD.md`. El `.aar` 2.0.3 sigue en `app/libs` sin usarse |
+| `voice/LumiVoice.kt` (nuevo) | Carga el modelo en un hilo propio, copia `espeak-ng-data` a la memoria de la app la primera vez, genera frase a frase (`maxNumSentences = 1`) y reproduce con `AudioTrack` (`USAGE_ASSISTANT`), ganancia 0,9 contra la saturación. `noise_scale` 0,45 y `noise_w` 0,6 (el modelo trae 0,667 / 0,8) para que suene menos metálica, a petición del usuario. El estilo aplica la velocidad al generar y el tono al reproducir. El receptor de audio es una clase (`Feed`) con `invoke(float[])`: con una lambda, sherpa-onnx no encuentra el método por JNI y la app se cierra |
+| `VoiceEngine.kt` | Con «Lumi (voz propia)» elegida (la opción por defecto), la conversación, la interrupción por voz y «Escuchar» usan `LumiVoice`; si el modelo no carga, se usa la voz del sistema |
+| Ajustes → Voz | La primera opción pasa a ser «Lumi (voz propia)» (antes «Automática»); las voces del sistema siguen disponibles |
+| «Leer en voz alta las respuestas» (nuevo, apagado por defecto) | Con el chat escrito, Lumi dice cada respuesta completa con la voz elegida (`VoiceEngine.readAloud`, sin markdown). Se calla al enviar otro mensaje, al apagar la opción o al abrir una conversación por voz. DataStore `speak_replies` |
+
+**APK:** 124 MB (antes 71 MB).
+
+| Prueba | Resultado |
+|---|---|
+| `gradle :app:assembleDebug` | Compila sin errores |
+| OPPO: Ajustes → Voz → «Escuchar» con «Lumi (voz propia)» | Suena la frase de prueba (73.485 muestras, 3,3 s), sin errores en el registro |
+| OPPO: chat escrito «Hola» con «Leer en voz alta» activado | La respuesta se leyó completa (360.563 muestras, 16,4 s). Entre frases hubo un corte de la pista (*underrun*): la frase siguiente tarda más en generarse que en sonar la anterior, así que puede oírse una pausa |
+| OPPO: «Hi Lumi» con sherpa-onnx 1.13.8 | El modelo carga y escucha 100 s sin cerrarse. **Detección no probada** tras el cambio |
+| Conversación completa con la voz propia, interrupción por voz, estilos Suave/Aguda, tiempo de carga y uso de memoria | **No probado** |
+
+## Fase 2.2 — Correcciones en el OPPO (2026-11-28)
+
+Sin commits. Solo cambia **LumiChat**. Probado en el OPPO (CPH2205, Android 13, idioma es-CO).
+
+| Problema | Causa | Corrección |
+|---|---|---|
+| La app se cerraba al abrirse con «Hi Lumi» activado | El modelo `-mobile` (formas fijas) hace abortar a onnxruntime en un `Reshape` | Modelo normal `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2` (17,6 MB, `f170013b…9b6561a`, coincide con su `checksum.txt`; descarga autorizada por el usuario), archivos fp32. Además, marca de seguridad: si el proceso muere decodificando, «Hi Lumi» se apaga con aviso en vez de cerrar la app en bucle |
+| «Falta el paquete de reconocimiento de voz en español sin conexión» | No hay paquete es-CO; ColorOS bloquea la ventana de descarga de Google | Se elige cualquier paquete de español instalado (es-US, es-MX, es-419, es-ES); si no hay ninguno, el reconocedor de Google **con conexión** (gratis; el audio de la conversación puede ir a Google). Ajustes → Voz muestra cuál se usa. «Hi Lumi» sigue siendo solo en el teléfono |
+| Ajustes partía las etiquetas letra a letra con valores largos | `InfoRow` daba todo el ancho al valor | Etiqueta y valor comparten la fila; el valor va a la derecha |
+
+**Voz de Lumi en Ajustes** (`VoiceState.kt` → `VoiceStyle`, `VoiceEngine.kt`, `SettingsRepository.kt`,
+`SettingsScreen.kt`, `MainActivity.kt`, `strings.xml`): estilo Natural / Suave / Aguda (anime) (tono y
+velocidad de la voz del sistema: 1,0/1,0 · 0,92/0,94 · 1,45/1,08), elección entre las voces en español
+instaladas sin conexión (o «Automática») y botón «Escuchar». Se guarda en DataStore (`voice_style`,
+`voice_name`); una voz que ya no está instalada vuelve a «Automática». Sin descargas: no cambia el
+timbre, solo tono y velocidad.
+
+**APK:** 71 MB (modelo fp32 de 13,9 MB en vez de 4,3 MB).
+
+| Prueba | Resultado |
+|---|---|
+| `gradle :app:assembleDebug` | Compila sin errores |
+| OPPO: abrir la app con «Hi Lumi» activado | No se cierra; registro de fallos vacío |
+| OPPO: conversación por micrófono | 3 frases transcritas («Cómo estás»…) y respondidas en voz alta |
+| OPPO: «Hi Lumi» | 1 activación registrada en Ajustes, abrió la conversación |
+| Falsas activaciones por hora, batería, pantalla apagada | **No medido** |
+
+Observado, sin corregir (fuera de esta tarea): el modelo de Lumi dijo «Me llamo Lumina» y la
+respuesta muestra `**negritas**` sin formato en la burbuja.
+
 ## Fase 2.2 — Palabra de activación «Hi Lumi» en LumiChat (2026-11-28)
 
 Sin commits ni despliegue (pendiente de revisión). Solo cambia **LumiChat**; el Server no cambia.

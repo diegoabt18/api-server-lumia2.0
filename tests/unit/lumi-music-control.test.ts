@@ -11,7 +11,7 @@ import {
   parseMusicControl,
 } from '../../src/modules/lumi/music/music-control.js'
 import { matchTool } from '../../src/modules/lumi/tools/catalog.js'
-import { DEVICE_TOOLS } from '../../src/modules/lumi/tools/desktop.tools.js'
+import { DEVICE_TOOLS, runMusicControl } from '../../src/modules/lumi/tools/desktop.tools.js'
 import { normalizeText } from '../../src/modules/lumi/automation/domain/reminder-parser.js'
 import type {
   LumiDesktopDevice,
@@ -225,7 +225,7 @@ function setup(outcome: LumiDesktopOutcome, operations = ['browser.media.control
     const match = route(message)!
     return match.tool.run(ctx, match.input as never)
   }
-  return { sent, run }
+  return { sent, run, ctx }
 }
 
 const done = (result: Record<string, unknown>): LumiDesktopOutcome => ({
@@ -305,5 +305,42 @@ describe('controles de música: ejecución en el equipo', () => {
     const reply = await run('/next')
     expect(sent).toEqual([])
     expect(reply.text).not.toMatch(/^Ahora suena/)
+  })
+})
+
+describe('reproductor de la tarjeta: mismo control que el chat, por id de equipo', () => {
+  it('con el equipo de la tarjeta devuelve el estado que verificó el reproductor', async () => {
+    const player = {
+      action: 'pause',
+      title: 'Numb',
+      paused: true,
+      already: false,
+      position_s: 12.4,
+    }
+    const { sent, ctx } = setup(done(player))
+    const out = await runMusicControl(ctx, { deviceId: 'dev_1' }, { action: 'pause' })
+    expect(sent).toEqual([{ operation: 'browser.media.control', args: { action: 'pause' } }])
+    expect(out).toEqual({ ok: true, message: 'Pausé «Numb» en «PC de Diego».', code: null, player })
+  })
+
+  it('un equipo que no es del usuario no recibe nada', async () => {
+    const { sent, ctx } = setup(done({}))
+    const out = await runMusicControl(ctx, { deviceId: 'dev_ajeno' }, { action: 'next' })
+    expect(sent).toEqual([])
+    expect(out).toMatchObject({ ok: false, code: 'DEVICE_UNAVAILABLE', player: null })
+  })
+
+  it('un equipo sin la operación no recibe nada', async () => {
+    const { sent, ctx } = setup(done({}), ['browser.media.play'])
+    const out = await runMusicControl(ctx, { deviceId: 'dev_1' }, { action: 'next' })
+    expect(sent).toEqual([])
+    expect(out.ok).toBe(false)
+  })
+
+  it('un fallo conserva su código para que la tarjeta lo muestre', async () => {
+    const { ctx } = setup(failed('AD_PLAYING'))
+    const out = await runMusicControl(ctx, { deviceId: 'dev_1' }, { action: 'seek', seconds: 10 })
+    expect(out).toMatchObject({ ok: false, code: 'AD_PLAYING', player: null })
+    expect(out.message).toMatch(/anuncio de YouTube/)
   })
 })

@@ -32,6 +32,21 @@ export const VOLUME_STEP = 10
 const OBJECT = '(?: (?:la |el |esta |este )?(?:musica|cancion|reproduccion|video|tema))?'
 const UNIT = '(segundos?|segs?|s|minutos?|mins?|m)'
 
+// Compiladas una vez: `matchTool` prueba cada mensaje contra todas las herramientas.
+const RE_0 = new RegExp(`^\\/seek ([+-]?)(\\d{1,4}) ?${UNIT}?$`)
+const RE_1 = new RegExp(`^(?:pausa|pausar|pon(?:er)? (?:en )?pausa)${OBJECT}$`)
+const RE_2 = new RegExp(
+  `^(?:reanuda|reanudar|continua|continuar|quita la pausa|despausa)${OBJECT}$`,
+)
+const RE_SLASH_SEEK = new RegExp(
+  `^\\/(adelanta|avanza|forward|ff|retrocede|atrasa|rewind|rw) (\\d{1,4}) ?${UNIT}?$`,
+)
+const RE_STOP =
+  /^(?:deten|detener|para|parar)(?: (?:la |el |esta |este )?(?:musica|cancion|reproduccion|video|tema))$/
+const RE_SEEK_PHRASE = new RegExp(
+  `^(adelanta|avanza|retrocede|atrasa|regresa|rebobina)${OBJECT} (\\d{1,4}|un|una) ?${UNIT}$`,
+)
+
 function seconds(amount: string, unit: string | undefined): number {
   const n = amount === 'un' || amount === 'una' ? 1 : Number(amount)
   const factor = unit && /^m/.test(unit) ? 60 : 1
@@ -57,14 +72,12 @@ export function parseMusicControl(normalized: string): MusicControl | null {
   if (/^\/(?:next|siguiente|skip|salta|saltar)$/.test(t)) return { action: 'next' }
   if (/^\/(?:previous|prev|anterior|back|atras)$/.test(t)) return { action: 'previous' }
   if (/^\/(?:now|sonando|suena|nowplaying|status)$/.test(t)) return { action: 'status' }
-  let m = new RegExp(`^\\/seek ([+-]?)(\\d{1,4}) ?${UNIT}?$`).exec(t)
+  let m = RE_0.exec(t)
   if (m) {
     const s = seconds(m[2]!, m[3]) * (m[1] === '-' ? -1 : 1)
     return s === 0 ? null : { action: 'seek', seconds: s }
   }
-  m = new RegExp(
-    `^\\/(adelanta|avanza|forward|ff|retrocede|atrasa|rewind|rw) (\\d{1,4}) ?${UNIT}?$`,
-  ).exec(t)
+  m = RE_SLASH_SEEK.exec(t)
   if (m) {
     const back = /^(?:retrocede|atrasa|rewind|rw)$/.test(m[1]!)
     const s = seconds(m[2]!, m[3]) * (back ? -1 : 1)
@@ -78,21 +91,11 @@ export function parseMusicControl(normalized: string): MusicControl | null {
   }
 
   // Frases.
-  if (new RegExp(`^(?:pausa|pausar|pon(?:er)? (?:en )?pausa)${OBJECT}$`).test(t))
-    return { action: 'pause' }
-  if (
-    new RegExp(
-      `^(?:deten|detener|para|parar)(?: (?:la |el |esta |este )?(?:musica|cancion|reproduccion|video|tema))$`,
-    ).test(t)
-  ) {
+  if (RE_1.test(t)) return { action: 'pause' }
+  if (RE_STOP.test(t)) {
     return { action: 'pause' }
   }
-  if (
-    new RegExp(`^(?:reanuda|reanudar|continua|continuar|quita la pausa|despausa)${OBJECT}$`).test(
-      t,
-    ) ||
-    /^(?:sigue|seguir) (?:con )?(?:la musica|la cancion)$/.test(t)
-  ) {
+  if (RE_2.test(t) || /^(?:sigue|seguir) (?:con )?(?:la musica|la cancion)$/.test(t)) {
     return { action: 'resume' }
   }
   if (
@@ -110,9 +113,7 @@ export function parseMusicControl(normalized: string): MusicControl | null {
   ) {
     return { action: 'previous' }
   }
-  m = new RegExp(
-    `^(adelanta|avanza|retrocede|atrasa|regresa|rebobina)${OBJECT} (\\d{1,4}|un|una) ?${UNIT}$`,
-  ).exec(t)
+  m = RE_SEEK_PHRASE.exec(t)
   if (m) {
     const back = !/^(?:adelanta|avanza)$/.test(m[1]!)
     const s = seconds(m[2]!, m[3]) * (back ? -1 : 1)

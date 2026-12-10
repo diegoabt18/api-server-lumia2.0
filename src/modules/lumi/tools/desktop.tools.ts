@@ -243,7 +243,10 @@ async function resolveDevice(
       reply: `¿En qué equipo? Tienes conectados: ${candidates.map((d) => `«${d.name}»`).join(', ')}.`,
     }
   }
-  const device = candidates[0]!
+  return checkDevice(candidates[0]!, operation)
+}
+
+function checkDevice(device: LumiDesktopDevice, operation: string): DeviceResolution {
   if (!device.online) return { reply: `«${device.name}» no está conectado.` }
   if (device.paused) return { reply: `La ejecución está en pausa en «${device.name}».` }
   if (!device.operations.includes(operation)) {
@@ -253,6 +256,19 @@ async function resolveDevice(
     }
   }
   return { device }
+}
+
+/** El equipo exacto que indica la tarjeta del chat (solo entre los del usuario). */
+async function resolveDeviceById(
+  ctx: LumiToolContext,
+  deviceId: string,
+  operation: string,
+): Promise<DeviceResolution> {
+  const port = ctx.deps.desktop
+  if (!port) return { reply: NO_PORT_TEXT }
+  const device = (await port.devices(ctx.userId)).find((d) => d.id === deviceId)
+  if (!device) return { reply: 'Ese equipo no está entre tus equipos inscritos.' }
+  return checkDevice(device, operation)
 }
 
 const ERROR_TEXT: Record<string, string> = {
@@ -1209,6 +1225,63 @@ function typeRule(original: string, target: 'page' | 'app'): DeviceInput | null 
   return { text: value, field: clean(app[1]) ?? undefined, app: clean(app[2]) ?? undefined }
 }
 
+/** Resultado de un control de música (chat o botones del reproductor de Lumia Admin). */
+export interface MusicControlOutcome {
+  ok: boolean
+  /** Texto para la persona: solo afirma lo que confirmó el reproductor. */
+  message: string
+  /** Código del fallo (`NO_MEDIA_TAB`, `AD_PLAYING`…) o null. */
+  code: string | null
+  /** Estado del reproductor tras la acción, tal como lo verificó el agente. */
+  player: Record<string, unknown> | null
+}
+
+/**
+ * Pausa, reanudar, siguiente, anterior, adelantar, volumen o estado de la música de Lumia en un
+ * equipo. Lo usan la orden del chat y los botones del reproductor: mismas validaciones, mismo
+ * agente, misma respuesta. Política B: actúa sin preguntar porque solo toca la pestaña de música.
+ */
+export async function runMusicControl(
+  ctx: LumiToolContext,
+  target: { deviceId: string } | { deviceName: string | undefined },
+  control: MusicControl,
+): Promise<MusicControlOutcome> {
+  const found =
+    'deviceId' in target
+      ? await resolveDeviceById(ctx, target.deviceId, 'browser.media.control')
+      : await resolveDevice(ctx, target.deviceName, 'browser.media.control')
+  if ('reply' in found) return { ok: false, message: found.reply, code: 'DEVICE_UNAVAILABLE', player: null }
+  const outcome = await ctx.deps.desktop!.execute({
+    userId: ctx.userId,
+    permissionKeys: ctx.permissionKeys,
+    deviceId: found.device.id,
+    operation: 'browser.media.control',
+    args: controlArgs(control),
+    timeoutMs: control.action === 'next' || control.action === 'previous' ? 45_000 : 20_000,
+  })
+  ctx.log?.info(
+    {
+      deviceId: found.device.id,
+      control,
+      status: outcome.status,
+      errorCode: outcome.error?.code ?? null,
+      videoId: outcome.result?.video_id ?? null,
+    },
+    'lumi.music.control',
+  )
+  if (ok(outcome) && outcome.result) {
+    return {
+      ok: true,
+      message: controlReply(control, outcome.result, found.device.name),
+      code: null,
+      player: outcome.result,
+    }
+  }
+  const code = outcome.error?.code ?? outcome.status.toUpperCase()
+  const reason = CONTROL_ERROR_TEXT[code]
+  return { ok: false, message: reason ? `No pude: ${reason}.` : failureText(outcome), code, player: null }
+}
+
 const SPECS: readonly DeviceToolSpec[] = [
   {
     name: 'device.status',
@@ -1367,32 +1440,9 @@ const SPECS: readonly DeviceToolSpec[] = [
     async run(ctx, input) {
       const control = input.control
       if (!control) return result('¿Qué hago con la música? Por ejemplo: «pausa», «siguiente» o «sube el volumen».', 0)
-      const found = await resolveDevice(ctx, input.device, 'browser.media.control')
-      if ('reply' in found) return result(found.reply, 0)
       // Sin confirmación: solo actúa sobre la pestaña de música de Lumia, nunca sobre otras páginas.
-      const outcome = await ctx.deps.desktop!.execute({
-        userId: ctx.userId,
-        permissionKeys: ctx.permissionKeys,
-        deviceId: found.device.id,
-        operation: 'browser.media.control',
-        args: controlArgs(control),
-        timeoutMs: control.action === 'next' || control.action === 'previous' ? 45_000 : 20_000,
-      })
-      ctx.log?.info(
-        {
-          deviceId: found.device.id,
-          control,
-          status: outcome.status,
-          errorCode: outcome.error?.code ?? null,
-          videoId: outcome.result?.video_id ?? null,
-        },
-        'lumi.music.control',
-      )
-      if (ok(outcome) && outcome.result) {
-        return result(controlReply(control, outcome.result, found.device.name), 1)
-      }
-      const reason = CONTROL_ERROR_TEXT[outcome.error?.code ?? '']
-      return result(reason ? `No pude: ${reason}.` : failureText(outcome), 0)
+      const outcome = await runMusicControl(ctx, { deviceName: input.device }, control)
+      return result(outcome.message, outcome.ok ? 1 : 0)
     },
   },
   {

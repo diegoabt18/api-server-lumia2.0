@@ -9,6 +9,9 @@ Server de la 3.2, después este APK).
    después Android Studio → Build → Generate App Bundles or APKs → Generate APKs.
 2. Instalar `app/build/outputs/apk/debug/app-debug.apk` en el OPPO (versión 2.1.0).
 3. En el OPPO: inicio automático permitido, batería sin restricciones, app bloqueada en recientes.
+4. El APK pesa unos 71 MB (modelo fp32 de «Hi Lumi»). Sin paquete de español sin conexión, la
+   conversación usa el reconocedor de Google con conexión: Ajustes → Voz → «Reconoce la conversación»
+   debe decir «Google (el audio puede ir a Google)» o «El teléfono, sin conexión».
 
 ### Pruebas de aceptación
 

@@ -5,7 +5,9 @@ import { registerLumiApprovalRoutes } from './lumi-approvals.routes.js'
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { AppContext } from '../app.context.js'
-import { playMusicSelection, resolveDesktopReply } from '../modules/lumi/tools/desktop.tools.js'
+import { playMusicSelection, resolveDesktopReply, runMusicControl } from '../modules/lumi/tools/desktop.tools.js'
+import { DESKTOP_OPERATIONS } from '../modules/lumi/desktop-agent/domain/operations.js'
+import type { MusicControl } from '../modules/lumi/music/music-control.js'
 import { AppError } from '../common/errors/app.error.js'
 import { PERMISSION_REGISTRY, hasPermission } from '../common/permissions/registry.js'
 import { adminGuard } from '../modules/admin/middleware/admin-guard.js'
@@ -563,6 +565,36 @@ export async function registerLumiRoutes(api: FastifyInstance, ctx: AppContext) 
   }
 
   const musicSelectionDeps = { store: musicCandidatesStore, play: playMusicSelection }
+
+  /**
+   * Botones del reproductor de la tarjeta musical (pausa, siguiente, volumen…). Hace exactamente lo
+   * mismo que la orden del chat (`device.music_control`), sin escribir en la conversación: el
+   * control se valida con el esquema de la operación del agente, el equipo debe ser del usuario y
+   * el servicio de ejecuciones vuelve a comprobar permiso, conexión y pausa al firmar.
+   */
+  api.post(
+    '/admin/lumi/music/control',
+    { preHandler: g(PERMISSION_REGISTRY.LUMI_USE) },
+    async (request) => {
+      const raw = (request.body ?? {}) as Record<string, unknown>
+      const deviceId = typeof raw.deviceId === 'string' && /^dev_[a-z0-9]{8,64}$/.test(raw.deviceId) ? raw.deviceId : null
+      const rest = Object.fromEntries(Object.entries(raw).filter(([key]) => key !== 'deviceId'))
+      const control = DESKTOP_OPERATIONS['browser.media.control']!.args.safeParse(rest)
+      if (!deviceId || !control.success) {
+        throw AppError.badRequest('Invalid input', control.success ? undefined : control.error.flatten())
+      }
+      const enabled = await ctx.services.lumiToolGate.enabledTools()
+      if (enabled && !enabled.has('device.music_control')) {
+        return {
+          ok: false,
+          code: 'CAPABILITY_DISABLED',
+          message: 'Los controles de música están desactivados en Capacidades.',
+          player: null,
+        }
+      }
+      return runMusicControl(toolContext(request), { deviceId }, control.data as MusicControl)
+    },
+  )
 
   const parseMusicSelection = (request: FastifyRequest) => {
     const params = lumiMusicSelectionParamsSchema.safeParse(request.params)
