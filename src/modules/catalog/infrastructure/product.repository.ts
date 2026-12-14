@@ -296,6 +296,7 @@ export class ProductRepository extends BaseRepository<ProductEntity> {
       brand?: string
       status: 'active' | 'inactive'
       image_path?: string
+      highlights?: string[]
     }>,
   ): Promise<ProductDomain | null> {
     let filter: Record<string, unknown> = { slug: idOrSlug }

@@ -41,6 +41,7 @@ export const adminProductPatchSchema = z
     status: z.enum(['active', 'inactive']).optional(),
     image_path: z.string().max(500).optional().nullable(),
     tax_rate: z.number().min(0).max(100).nullable().optional(),
+    highlights: z.array(z.string().max(80)).max(8).optional().nullable(),
     option_axes: z
       .array(
         z.object({

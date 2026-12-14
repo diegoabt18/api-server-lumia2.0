@@ -31,6 +31,7 @@ function serializeProduct(p: ProductDomain, labels: ProductHierarchyLabels = {})
     createdAt: p.createdAt ?? null,
     updatedAt: p.updatedAt ?? null,
     imagePath: p.imagePath ?? null,
+    highlights: p.highlights ?? [],
   }
 }
 
@@ -221,6 +222,7 @@ export class AdminProductService {
       status: 'active' | 'inactive'
       image_path?: string | null
       tax_rate?: number | null
+      highlights?: string[] | null
       option_axes?: Array<{
         id?: string
         name: string
@@ -250,6 +252,12 @@ export class AdminProductService {
     if (patch.brand !== undefined) normalized.brand = patch.brand ?? undefined
     if (patch.status !== undefined) normalized.status = patch.status
     if (patch.image_path !== undefined) normalized.image_path = patch.image_path ?? undefined
+    if (patch.highlights !== undefined) {
+      normalized.highlights =
+        patch.highlights === null
+          ? []
+          : patch.highlights.map((s) => s.trim()).filter(Boolean).slice(0, 8)
+    }
 
     try {
       const updated = await this.products.updateProduct(id, normalized)

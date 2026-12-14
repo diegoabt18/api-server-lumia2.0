@@ -16,6 +16,8 @@ export interface ProductEntity {
   created_at?: Date
   updated_at?: Date
   image_path?: string
+  /** Listado: frases cortas destacadas de la tarjeta (ej. "Aroma agradable"). */
+  highlights?: string[]
   sales_total_units?: number
   sales_order_count?: number
   popularity_score?: number
@@ -101,6 +103,8 @@ export interface ProductDomain {
   createdAt?: string
   updatedAt?: string
   imagePath?: string
+  /** Listado: frases cortas destacadas de la tarjeta (ej. "Aroma agradable"). */
+  highlights?: string[]
   salesTotalUnits?: number
   salesOrderCount?: number
   popularityScore?: number
@@ -193,6 +197,9 @@ export function toProductDomain(e: ProductEntity): ProductDomain {
     createdAt: created?.toISOString(),
     updatedAt: updated?.toISOString(),
     imagePath: e.image_path,
+    highlights: Array.isArray(e.highlights)
+      ? e.highlights.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : undefined,
     salesTotalUnits: typeof e.sales_total_units === 'number' ? e.sales_total_units : undefined,
     salesOrderCount: typeof e.sales_order_count === 'number' ? e.sales_order_count : undefined,
     popularityScore: typeof e.popularity_score === 'number' ? e.popularity_score : undefined,
